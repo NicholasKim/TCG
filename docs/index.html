@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>포켓몬 카드 스니덩 시세</title>
+<title>포켓몬 시세 검색</title>
 <style>
   :root {
     color-scheme: light;
@@ -43,6 +43,21 @@
   .card .name { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden; }
   .card .price { font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
+  .tile { position: relative; display: flex; }
+  .tile .card { flex: 1; min-width: 0; padding-right: 40px; }
+  .mark { font: inherit; color: var(--text-secondary); background: none; border: 0; border-radius: 8px;
+    padding: 6px; cursor: pointer; line-height: 0; }
+  .mark:hover, .mark:focus-visible { color: var(--accent); outline: none; }
+  .mark[aria-pressed=true] { color: var(--accent); }
+  .mark svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+  .mark[aria-pressed=true] svg { fill: currentColor; }
+  .tile .mark { position: absolute; top: 6px; right: 6px; }
+  .mark.wide { display: inline-flex; align-items: center; gap: 6px; line-height: 1.5; font-size: 13px;
+    border: 1px solid var(--border); padding: 6px 12px; color: var(--text-primary); }
+  .mark.wide[aria-pressed=true] { color: var(--accent); border-color: var(--accent); }
+  .searchbar { display: flex; gap: 8px; align-items: flex-start; }
+  .searchbar input { flex: 1; min-width: 0; }
+  .searchbar .mark.wide { flex: none; background: var(--surface-1); padding: 8px 12px; font-size: 14px; }
   .meta, .note { color: var(--text-secondary); font-size: 12px; }
   .note { font-size: 13px; }
   #detail { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
@@ -109,9 +124,12 @@
 </head>
 <body>
 <main>
-  <h1>포켓몬 카드 스니덩 시세</h1>
+  <h1>포켓몬 시세 검색</h1>
   <p class="sub" id="summary">카드 번호나 이름을 입력하면 스니덩에서 바로 검색합니다.</p>
-  <input type="search" id="q" placeholder="카드 번호나 이름으로 검색 (예: SV4a 349, 리자몽 ex, pikachu)" aria-label="카드 검색" autofocus>
+  <div class="searchbar">
+    <input type="search" id="q" placeholder="카드 번호나 이름으로 검색 (예: SV4a 349, 리자몽 ex, pikachu)" aria-label="카드 검색" autofocus>
+    <span id="saved-toggle"></span>
+  </div>
   <div class="filters" id="editions" role="group" aria-label="판본"></div>
   <div class="filters" id="grades" role="group" aria-label="등급"></div>
   <div id="list"></div>
@@ -157,6 +175,47 @@ const clock = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digi
 const title = (c) => c.nameKo || c.name;
 
 let cards = [];            // 현재 검색 결과
+
+// 찜한 카드. 이 브라우저의 저장소(localStorage)에 카드 기본 정보를 통째로 넣어 두어, 검색하지 않아도 목록을 그릴 수 있다.
+const SAVED_KEY = 'tcg.bookmarks';
+let saved = [];
+try { saved = (JSON.parse(localStorage.getItem(SAVED_KEY)) || []).filter((c) => c && c.id && c.name); } catch (e) { saved = []; }
+let showSaved = false;     // true 면 검색 결과 대신 찜한 카드만 보여준다
+const isSaved = (id) => saved.some((c) => c.id === id);
+const visible = () => showSaved ? saved.filter((c) => !editionFilter || c.edition === editionFilter) : cards;
+const findCard = (id) => cards.find((c) => c.id === id) || saved.find((c) => c.id === id);
+
+function toggleSaved(card) {
+  if (isSaved(card.id)) saved = saved.filter((c) => c.id !== card.id);
+  else {
+    const { id, name, nameKo, pokemonKo, cardNumber, edition, url, thumbnail, minPrice } = card;
+    saved = [{ id, name, nameKo, pokemonKo, cardNumber, edition, url, thumbnail, minPrice }, ...saved];
+  }
+  try { localStorage.setItem(SAVED_KEY, JSON.stringify(saved)); } catch (e) { /* 저장소를 못 쓰면 이번 방문 동안만 유지 */ }
+  if (showSaved && selected === card.id && !isSaved(card.id)) closeDetail();
+  paint();
+}
+
+// 책갈피 버튼. wide 면 글자가 붙은 큰 버튼(상세 화면용).
+function markButton(card, wide = false) {
+  const on = isSaved(card.id);
+  const b = el('button', { className: wide ? 'mark wide' : 'mark', type: 'button' });
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>';
+  if (wide) b.append(on ? '찜 해제' : '찜하기');
+  b.setAttribute('aria-pressed', String(on));
+  b.setAttribute('aria-label', on ? '찜 해제' : '찜하기');
+  b.title = on ? '찜 해제' : '찜하기';
+  b.addEventListener('click', () => toggleSaved(card));
+  return b;
+}
+
+// 찜한 카드 보기를 켜고 끈다. 켜면 찜한 카드의 현재 가격을 다시 받아온다.
+function setShowSaved(on) {
+  showSaved = on;
+  closeDetail();
+  if (on) { paint(); saved.forEach((c) => loadLive(c)); }
+  else runSearch();  // 찜 보기에서 판본을 바꿨을 수 있으니 검색 결과를 다시 받는다
+}
 let search = { q: '', page: 0, totalPages: 0, totalItems: 0, state: 'idle', error: '' };
 let selected = null, editionFilter = '', gradeFilter = '', searchTimer = null, searchSeq = 0;
 const live = new Map();    // id -> { state: 'loading' | 'ok' | 'error', data, at, error } 등급별 가격
@@ -199,6 +258,7 @@ async function api(path) {
 async function runSearch(page = 1, keepDetail = false) {
   if (page === 1 && !keepDetail) closeDetail();
   const q = $('#q').value.trim();
+  if (q) showSaved = false;  // 검색을 시작하면 찜한 카드 보기에서 나온다
   const seq = ++searchSeq;
   const params = new URLSearchParams({ q });
   if (editionFilter) params.set('edition', editionFilter);
@@ -243,13 +303,13 @@ async function loadLive(card, force = false) {
 
 // 등급을 골랐을 때만 목록 상위 카드의 등급별 가격이 필요하다.
 function loadGrades() {
-  if (gradeFilter) cards.slice(0, LIVE_BATCH).forEach((c) => loadLive(c));
+  if (gradeFilter) visible().slice(0, LIVE_BATCH).forEach((c) => loadLive(c));
 }
 
 // 목록에 표시할 가격과 설명. 등급을 고르지 않았으면 검색 결과의 전체 최저가를 쓴다.
 function tilePrice(card) {
-  if (!gradeFilter) return { price: money(card.minPrice), note: '전체 최저가' };
   const l = live.get(card.id);
+  if (!gradeFilter) return { price: money(l && l.data ? l.data.minPrice : card.minPrice), note: '전체 최저가' };
   const note = `${GRADE_NAME[gradeFilter]} 최저가`;
   if (l && l.data) return { price: money((l.data.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null), note };
   if (l && l.state === 'error') return { price: '조회 실패', note };
@@ -268,16 +328,25 @@ function chips(box, label, options, current, onPick) {
 
 function paint() {
   chips($('#editions'), '판본', [['', '전체'], ...Object.entries(EDITIONS)], editionFilter,
-    (ed) => { editionFilter = ed; runSearch(); });
+    (ed) => { editionFilter = ed; if (showSaved) { closeDetail(); runSearch.syncUrl(); paint(); } else runSearch(); });
   chips($('#grades'), '등급', [['', '전체 최저가'], ...GRADES], gradeFilter,
     (g) => {
       gradeFilter = g; runSearch.syncUrl(); paint(); loadGrades();
-      const open = cards.find((c) => c.id === selected);
+      const open = findCard(selected);
       if (open) loadTrend(open);
     });
 
+  const toggle = el('button', { className: 'mark wide', type: 'button' });
+  toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>';
+  toggle.append(`찜한 카드 ${saved.length}`);
+  toggle.setAttribute('aria-pressed', String(showSaved));
+  toggle.addEventListener('click', () => setShowSaved(!showSaved));
+  $('#saved-toggle').replaceChildren(toggle);
+
+  const shown = visible();
   const summary = $('#summary');
-  if (search.state === 'idle') summary.textContent = '카드 번호나 이름을 입력하면 스니덩에서 바로 검색합니다.';
+  if (showSaved) summary.textContent = `찜한 카드 ${saved.length}장 · 이 브라우저에만 저장됩니다. 검색 결과로 돌아가려면 "찜한 카드"를 다시 누르세요.`;
+  else if (search.state === 'idle') summary.textContent = '카드 번호나 이름을 입력하면 스니덩에서 바로 검색합니다.';
   else if (search.state === 'loading') summary.textContent = `"${search.q}" 검색 중…`;
   else if (search.state === 'error') summary.textContent = `검색 실패: ${search.error}`;
   else summary.textContent = `"${search.q}" 검색 결과 ${search.totalItems.toLocaleString('ko-KR')}건 중 ${cards.length}건 표시 · ${clock(search.fetchedAt)} 조회`;
@@ -294,23 +363,27 @@ function paint() {
         el('div', { className: 'meta' }, el('span', { className: 'badge', textContent: EDITIONS[c.edition] }), note)));
     b.setAttribute('aria-pressed', String(selected === c.id));
     b.addEventListener('click', () => select(c));
-    return b;
+    return el('div', { className: 'tile' }, b, markButton(c));
   };
   // 판본을 고르지 않았으면 일본판 / 북미판 / 한글판으로 묶어서 보여준다.
-  const groups = Object.keys(EDITIONS).map((ed) => [ed, cards.filter((c) => c.edition === ed)]).filter(([, g]) => g.length);
+  const groups = Object.keys(EDITIONS).map((ed) => [ed, shown.filter((c) => c.edition === ed)]).filter(([, g]) => g.length);
   list.replaceChildren(...groups.flatMap(([ed, g]) => [
     el('h2', { className: 'group', textContent: `${EDITIONS[ed]} ${g.length}장` }),
     el('div', { className: 'grid' }, ...g.map(tile)),
   ]));
-  if (search.state === 'ok' && !cards.length) {
+  if (showSaved && !shown.length) {
+    list.append(el('p', { className: 'note', textContent: saved.length
+      ? `찜한 카드 중 ${EDITIONS[editionFilter]}은 없습니다.`
+      : '찜한 카드가 없습니다. 검색 결과에서 카드 오른쪽 위의 책갈피를 누르면 여기에 모입니다.' }));
+  } else if (!showSaved && search.state === 'ok' && !cards.length) {
     list.append(el('p', { className: 'note', textContent: editionFilter
       ? `${EDITIONS[editionFilter]}에서 찾은 카드가 없습니다. 판본을 "전체"로 바꿔 보세요.`
       : '찾은 카드가 없습니다. 카드 번호(예: SV4a 349)나 영어·한글 포켓몬 이름으로 검색해 보세요.' }));
   }
-  $('#more').hidden = !(search.state === 'ok' && search.page < search.totalPages);
+  $('#more').hidden = showSaved || !(search.state === 'ok' && search.page < search.totalPages);
 
   if (selected) paintDetail();
-  const open = cards.find((c) => c.id === selected);
+  const open = findCard(selected);
   if (open) paintKream(open); else { $('#kream').hidden = true; kreamShown = ''; }
 }
 
@@ -324,7 +397,7 @@ function closeDetail() {
 
 function select(card) {
   selected = card.id;
-  if (!cards.some((c) => c.id === card.id)) cards = [card, ...cards];
+  if (!findCard(card.id)) cards = [card, ...cards];
   history.replaceState(null, '', location.pathname + location.search + '#' + card.id);
   paint();
   $('#detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -333,7 +406,7 @@ function select(card) {
 }
 
 function paintDetail() {
-  const card = cards.find((c) => c.id === selected);
+  const card = findCard(selected);
   if (!card) return;
   const l = live.get(card.id);
   const data = l && l.data;
@@ -367,7 +440,7 @@ function paintDetail() {
       el('span', { textContent: `${gradeFilter ? GRADE_NAME[gradeFilter] : '전체'} 현재 최저 판매가${status ? ' · ' + status : ''}`
         + (data && data.sourceCurrency ? ` · ${data.sourceCurrency} 가격을 환율 ${data.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }),
       refresh),
-    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗')),
+    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗'), markButton(card, true)),
     ...trendSection(card),
     el('h3', { textContent: '등급별 최저가 (스니덩)' }),
     data
