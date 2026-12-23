@@ -4,6 +4,7 @@
 //   GET /api/search?q=리자몽&edition=jp  -> 스니덩에서 포켓몬 싱글 카드를 검색 (edition: jp | en | kr, 생략 가능)
 //   GET /api/price?id=91103            -> 카드 한 장의 등급별 현재 최저 판매가
 //   GET /api/history?id=91103&grade=psa_10 -> 일별 거래가 추이와 최근 거래 내역 (grade 생략 시 전체 등급)
+//   GET /api/domestic?q=리자몽 ex SAR  -> 국내 쇼핑몰 판매가 (네이버 쇼핑 검색 공식 API)
 //
 // 스니덩 사이트가 쓰는 검색 주소(/en/v2/search), 공개 상품 페이지(/en/trading-cards/{id}),
 // 일본 사이트의 거래 차트·내역(/v1/apparels/{id}/sales-chart, sales-history)만 읽는다.
@@ -22,6 +23,10 @@ const PRICE_TTL = 60;    // 같은 카드는 60초 동안 스니덩에 다시 �
 const SEARCH_TTL = 120;  // 같은 검색은 2분 동안 다시 요청하지 않는다
 const HISTORY_TTL = 60 * 60;  // 거래 추이는 일 단위 자료라 1시간 동안 다시 요청하지 않는다
 const FX_TTL = 6 * 60 * 60;
+// 국내 판매가: 네이버 개발자센터의 쇼핑 검색 API. 키는 시크릿 NAVER_CLIENT_ID / NAVER_CLIENT_SECRET 에서 읽는다.
+const NAVER_SHOP_URL = 'https://openapi.naver.com/v1/search/shop.json';
+const DOMESTIC_TTL = 10 * 60;
+const DOMESTIC_COUNT = 30;
 // 등급 -> 스니덩 거래 차트의 등급 번호(salesChartOptionId)
 const GRADE_OPTION = {
   like_new: 18, minor_scratches: 19, moderate_scratches: 20, significant_damage: 21,
@@ -146,6 +151,15 @@ export default {
         const result = await cached(`history/${id}/${grade}`, HISTORY_TTL, ctx, () => fetchHistory(id, grade, ctx));
         return json(result, 200, { 'Cache-Control': `private, max-age=${HISTORY_TTL}` });
       }
+      if (url.pathname === '/api/domestic') {
+        const q = param('q').slice(0, 80);
+        if (!q) return json({ error: '검색어(q)가 필요합니다' }, 400);
+        if (!env.NAVER_CLIENT_ID || !env.NAVER_CLIENT_SECRET) {
+          return json({ error: '네이버 검색 키가 아직 설정되지 않았습니다 (NAVER_CLIENT_ID, NAVER_CLIENT_SECRET)' }, 501);
+        }
+        const result = await cached(`domestic/${encodeURIComponent(q.toLowerCase())}`, DOMESTIC_TTL, ctx, () => fetchDomestic(q, env));
+        return json(result, 200, { 'Cache-Control': `private, max-age=${DOMESTIC_TTL}` });
+      }
       return json({ error: '없는 주소입니다' }, 404);
     } catch (e) {
       return json({ error: String(e.message || e) }, e.status || 502);
@@ -171,6 +185,31 @@ async function snkrdunk(path) {
   if (res.status === 404) throw Object.assign(new Error('스니덩에 없는 카드입니다'), { status: 404 });
   if (!res.ok) throw new Error(`스니덩 응답 오류 (${res.status})`);
   return res;
+}
+
+// 네이버 쇼핑에서 국내 쇼핑몰 판매 상품을 찾는다. 영어 포켓몬 이름은 한글로 바꾸고, 검색어에 "포켓몬" 이 없으면 붙인다.
+const unescapeHtml = (s) => s.replace(/<[^>]+>/g, '')
+  .replace(/&(amp|lt|gt|quot|#39|apos);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'" })[e]);
+async function fetchDomestic(q, env) {
+  let query = q.replace(EN_NAME_RE, (m) => EN_TO_KO.get(m.toLowerCase()));
+  if (!query.includes('포켓몬')) query = `포켓몬카드 ${query}`;
+  const res = await fetch(`${NAVER_SHOP_URL}?${new URLSearchParams({ query, display: DOMESTIC_COUNT, sort: 'sim' })}`, {
+    headers: { 'X-Naver-Client-Id': env.NAVER_CLIENT_ID, 'X-Naver-Client-Secret': env.NAVER_CLIENT_SECRET },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`네이버 응답 오류 (${res.status})${data.errorMessage ? ' ' + data.errorMessage : ''}`);
+  const items = (data.items || []).map((it) => {
+    const title = unescapeHtml(it.title || '');
+    return {
+      title,
+      url: it.link,
+      image: it.image || null,
+      price: Number(it.lprice) || null,
+      mall: it.mallName || '',
+      edition: /한글|한국/.test(title) ? 'kr' : /일본|일어|일판/.test(title) ? 'jp' : /영문|영어|북미/.test(title) ? 'en' : null,
+    };
+  });
+  return { query, total: data.total || 0, items, fetchedAt: new Date().toISOString() };
 }
 
 // 카드 이름에서 한글 이름, 카드 번호, 판본을 뽑는다.

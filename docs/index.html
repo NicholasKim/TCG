@@ -89,6 +89,14 @@
     background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 20px; }
   .more[hidden] { display: none; }
   .source { font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--accent); margin: 0 0 6px; }
+  #domestic { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 16px; }
+  #domestic[hidden] { display: none; }
+  #domestic h2 { font-size: 17px; margin: 0 0 12px; }
+  #domestic a { color: var(--accent); }
+  #domestic .go { flex: none; font: inherit; font-size: 14px; color: inherit; background: var(--surface-1); cursor: pointer;
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 16px; }
+  #domestic td img { width: 40px; height: 40px; object-fit: contain; display: block; }
+  #domestic td:first-child { width: 48px; }
   .group { font-size: 15px; margin: 20px 0 8px; }
   .group:first-child { margin-top: 0; }
   .markets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
@@ -111,6 +119,7 @@
   .scroll { max-height: 240px; overflow: auto; margin-top: 8px; }
   table.wide { max-width: none; }
   table.wide td:nth-child(2), table.wide th:nth-child(2) { text-align: left; }
+  #dq { margin-bottom: 12px; }
   footer { color: var(--text-secondary); font-size: 12px; margin-top: 24px; }
 </style>
 </head>
@@ -127,6 +136,15 @@
   <div id="list"></div>
   <button class="more" id="more" type="button" hidden>더 보기</button>
   <section id="detail" hidden></section>
+  <section id="domestic" hidden>
+    <div class="source">국내 판매가 (네이버쇼핑)</div>
+    <h2>국내 쇼핑몰 판매가</h2>
+    <form class="searchbar" id="domestic-form">
+      <input type="search" id="dq" aria-label="국내 판매가 검색어">
+      <button class="go" type="submit">검색</button>
+    </form>
+    <div id="domestic-body"></div>
+  </section>
   <dialog id="viewer" aria-label="카드 이미지 확대">
     <img alt="">
     <button type="button" aria-label="닫기">×</button>
@@ -369,6 +387,7 @@ function paint() {
   $('#more').hidden = showSaved || !(search.state === 'ok' && search.page < search.totalPages);
 
   if (selected) paintDetail();
+  paintDomestic();
 }
 
 function closeDetail() {
@@ -432,6 +451,70 @@ function paintDetail() {
             el('tr', { className: c.id === gradeFilter ? 'sel' : '' },
               el('td', { textContent: GRADE_NAME[c.id] || c.name }), el('td', { textContent: money(c.price) })))))
       : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' })));
+}
+
+// 국내 쇼핑몰 판매가(네이버 쇼핑 검색). 카드를 고르면 그 카드의 한글 이름과 번호로, 한글판 필터로 검색하면
+// 그 검색어로 찾는다. 검색어는 직접 고쳐서 다시 찾을 수 있다.
+let domestic = { key: '', state: 'idle', data: null, error: '' };
+let domesticSeq = 0;
+
+function domesticDefault() {
+  const card = findCard(selected);
+  if (card) {
+    const base = (card.nameKo || card.name).split(/[\[(]|\s:/)[0].trim().replace(/\bMEGA\b/gi, '메가');
+    const num = (card.cardNumber || '').match(/\d+\/\d+/);
+    return { key: `card/${card.id}`, q: `포켓몬카드 ${base}${num ? ' ' + num[0] : ''}` };
+  }
+  if (!showSaved && editionFilter === 'kr' && search.q) return { key: `q/${search.q}`, q: `포켓몬카드 ${search.q} 한글판` };
+  return null;
+}
+
+async function loadDomestic(q) {
+  const seq = ++domesticSeq;
+  domestic = { ...domestic, state: 'loading', error: '' };
+  renderDomestic();
+  try {
+    const data = await api(`/api/domestic?q=${encodeURIComponent(q)}`);
+    if (seq !== domesticSeq) return;
+    domestic = { ...domestic, state: 'ok', data };
+  } catch (e) {
+    if (seq !== domesticSeq) return;
+    domestic = { ...domestic, state: 'error', error: String(e.message || e) };
+  }
+  renderDomestic();
+}
+
+function paintDomestic() {
+  const d = domesticDefault();
+  $('#domestic').hidden = !d;
+  if (!d) { domestic.key = ''; domesticSeq++; return; }
+  if (d.key === domestic.key) return;
+  domestic = { key: d.key, state: 'idle', data: null, error: '' };
+  $('#dq').value = d.q;
+  loadDomestic(d.q);
+}
+
+function renderDomestic() {
+  const body = $('#domestic-body');
+  if (domestic.state === 'loading') { body.replaceChildren(el('p', { className: 'note', textContent: '국내 판매가 조회 중…' })); return; }
+  if (domestic.state === 'error') { body.replaceChildren(el('p', { className: 'note', textContent: `조회 실패: ${domestic.error}` })); return; }
+  const data = domestic.data;
+  if (!data) { body.replaceChildren(); return; }
+  if (!data.items.length) {
+    body.replaceChildren(el('p', { className: 'note', textContent: `"${data.query}" 로 찾은 상품이 없습니다. 검색어에서 카드 번호나 희귀도를 빼고 다시 찾아 보세요.` }));
+    return;
+  }
+  body.replaceChildren(
+    el('p', { className: 'note', textContent: `"${data.query}" · ${data.total.toLocaleString('ko-KR')}건 중 ${data.items.length}건 · ${clock(data.fetchedAt)} 조회 · 쇼핑몰이 올린 판매가이며 실제 거래가가 아닙니다. 다른 카드나 다른 판본이 섞일 수 있으니 상품명을 확인하세요.` }),
+    el('div', { className: 'scroll', style: 'max-height: 420px' },
+      el('table', { className: 'wide' },
+        el('thead', {}, el('tr', {}, el('th', {}), el('th', { textContent: '상품' }), el('th', { textContent: '판매처' }), el('th', { textContent: '판매가' }))),
+        el('tbody', {}, ...data.items.map((it) => el('tr', {},
+          el('td', {}, it.image ? el('img', { src: it.image, alt: '', loading: 'lazy' }) : ''),
+          el('td', {}, ...(it.edition ? [el('span', { className: 'badge', textContent: EDITIONS[it.edition] })] : []),
+            el('a', { href: it.url, target: '_blank', rel: 'noopener', textContent: it.title })),
+          el('td', { textContent: it.mall }),
+          el('td', { textContent: money(it.price) })))))));
 }
 
 // 거래가 추이 그래프(기간 선택)와 최근 거래 내역.
@@ -560,6 +643,11 @@ async function init() {
   $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); runSearch(); } });
   $('#more').addEventListener('click', () => runSearch(search.page + 1));
   $('#viewer').addEventListener('click', () => $('#viewer').close());
+  $('#domestic-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = $('#dq').value.trim();
+    if (q) loadDomestic(q);
+  });
   paint();
   const searching = $('#q').value.trim() ? runSearch(1, true) : null;
 
