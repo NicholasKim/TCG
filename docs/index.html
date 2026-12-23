@@ -8,15 +8,13 @@
   :root {
     color-scheme: light;
     --bg: #f5f5f4; --surface-1: #ffffff; --border: #e3e3e0;
-    --text-primary: #191919; --text-secondary: #666666;
-    --series-1: #257de0; --grid: #e9e9e6;
+    --text-primary: #191919; --text-secondary: #666666; --accent: #257de0;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
       --bg: #101010; --surface-1: #191919; --border: #303030;
-      --text-primary: #efefef; --text-secondary: #9c9c9c;
-      --series-1: #338ced; --grid: #2a2a2a;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
     }
   }
   * { box-sizing: border-box; }
@@ -25,223 +23,209 @@
   main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
   h1 { font-size: 22px; margin: 0 0 4px; }
   .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 16px; }
-  input[type=search], select { font: inherit; color: inherit; background: var(--surface-1);
-    border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
-  input[type=search] { width: 100%; margin-bottom: 16px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  input[type=search] { font: inherit; color: inherit; background: var(--surface-1); width: 100%;
+    border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .chip { font: inherit; font-size: 13px; color: var(--text-secondary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
+  .chip[aria-pressed=true] { color: var(--surface-1); background: var(--text-primary); border-color: var(--text-primary); }
+  .badge { display: inline-block; font-size: 11px; font-weight: 500; color: var(--text-secondary);
+    border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; margin-right: 6px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
   .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
     padding: 12px; text-align: left; font: inherit; color: inherit; cursor: pointer;
     display: flex; gap: 12px; align-items: center; }
-  .card:hover, .card:focus-visible, .card[aria-pressed=true] { border-color: var(--series-1); outline: none; }
+  .card:hover, .card:focus-visible, .card[aria-pressed=true] { border-color: var(--accent); outline: none; }
   .card img { width: 56px; height: 78px; object-fit: contain; flex: none; }
   .card .name { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden; }
   .card .price { font-weight: 700; font-size: 16px; font-variant-numeric: tabular-nums; }
-  .card .meta { color: var(--text-secondary); font-size: 12px; }
+  .meta, .note { color: var(--text-secondary); font-size: 12px; }
+  .note { font-size: 13px; }
   #detail { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
     padding: 20px; margin-top: 16px; }
   #detail h2 { font-size: 17px; margin: 0 0 4px; }
-  #detail a { color: var(--series-1); }
+  #detail a { color: var(--accent); }
   .hero { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 8px 0 0; }
-  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 24px; margin-top: 16px; }
-  @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
-  .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    flex-wrap: wrap; margin-bottom: 8px; }
-  .chart-head h3, .side h3 { font-size: 14px; margin: 0; }
-  .chart-wrap { position: relative; }
-  svg { display: block; width: 100%; height: auto; overflow: visible; }
-  svg text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
-  .tip { position: absolute; pointer-events: none; background: var(--surface-1);
-    border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px;
-    box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; display: none; }
-  .tip b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
-  .tip span { color: var(--text-secondary); }
-  .note { color: var(--text-secondary); font-size: 13px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .status { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .refresh { font: inherit; font-size: 12px; color: inherit; background: none; cursor: pointer;
+    border: 1px solid var(--border); border-radius: 6px; padding: 2px 10px; }
+  #detail h3 { font-size: 14px; margin: 20px 0 4px; }
+  table { width: 100%; max-width: 420px; border-collapse: collapse; font-size: 13px; }
   th, td { padding: 6px 4px; border-bottom: 1px solid var(--border); text-align: left; }
   td:last-child, th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
   th { color: var(--text-secondary); font-weight: 500; }
-  details { margin-top: 12px; font-size: 13px; }
-  details summary { cursor: pointer; color: var(--text-secondary); }
-  .scroll { max-height: 240px; overflow: auto; margin-top: 8px; }
   footer { color: var(--text-secondary); font-size: 12px; margin-top: 24px; }
 </style>
 </head>
 <body>
 <main>
   <h1>포켓몬 카드 스니덩 시세</h1>
-  <p class="sub" id="updated">불러오는 중…</p>
-  <input type="search" id="q" placeholder="카드 이름이나 번호로 검색" aria-label="카드 검색">
+  <p class="sub" id="summary">불러오는 중…</p>
+  <input type="search" id="q" placeholder="카드 번호나 이름으로 검색 (예: S-P 104, sv4a 349, 리자몽)" aria-label="카드 검색">
+  <div class="filters" id="editions" role="group" aria-label="판본"></div>
   <div class="grid" id="list"></div>
   <section id="detail" hidden></section>
-  <footer>가격은 SNKRDUNK 상품 페이지에 표시된 현재 최저 판매가이며 약 1시간마다 갱신됩니다. 실제 체결가가 아닙니다.</footer>
+  <footer>가격은 SNKRDUNK 상품 페이지에 표시된 현재 최저 판매가입니다. 실제 체결가가 아닙니다.</footer>
 </main>
+<script src="config.js"></script>
 <script>
+const WORKER_URL = ((window.TCG_CONFIG || {}).workerUrl || '').replace(/\/+$/, '');
+const LIVE_TTL = 60 * 1000;   // 같은 카드는 60초 안에 다시 조회하지 않는다
+const LIVE_BATCH = 12;        // 검색 결과 중 실시간으로 조회할 최대 카드 수
+const EDITIONS = { jp: '일본판', en: '북미판', kr: '한글판' };
+
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
   const n = Object.assign(document.createElement(tag), props);
   n.append(...kids);
   return n;
 };
-const SVG = (tag, attrs = {}) => {
-  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const k in attrs) n.setAttribute(k, attrs[k]);
-  return n;
-};
 const money = (v, cur) => v == null ? '매물 없음'
-  : new Intl.NumberFormat('ko-KR', { style: 'currency', currency: cur || 'USD', maximumFractionDigits: cur === 'USD' ? 2 : 0 }).format(v);
-const compact = (v) => new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 }).format(v);
+  : new Intl.NumberFormat('ko-KR', { style: 'currency', currency: cur || 'KRW', maximumFractionDigits: (cur || 'KRW') === 'KRW' ? 0 : 2 }).format(v);
 const dt = (iso) => new Date(iso).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const clock = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const title = (c) => c.nameKo || c.name;
+const edition = (c) => EDITIONS[c.edition] ? c.edition : 'jp';
+const condName = (n) => n.replace(' or under', ' 이하').replace('Other Graded', '기타 등급');
+const norm = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');  // 띄어쓰기·기호 무시: "s-p 104" = "sp104"
 
-let cards = [], selected = null;
+let cards = [], selected = null, editionFilter = '', searchTimer = null;
+const live = new Map();  // id -> { state: 'loading' | 'ok' | 'error', data, at, error }
+
+// 화면에 쓸 가격: 실시간 값이 있으면 그 값, 없으면 목록을 만들 때 저장한 값.
+function view(card) {
+  const l = live.get(card.id);
+  const src = l && l.data ? l.data : card;
+  let status;
+  if (l && l.state === 'ok') status = `실시간 · ${clock(l.data.fetchedAt)} 조회`;
+  else if (l && l.state === 'loading') status = '실시간 조회 중…';
+  else if (l && l.state === 'error') status = `실시간 조회 실패 · ${dt(src.fetchedAt)} 값`;
+  else status = `${dt(card.fetchedAt)} 저장값`;
+  return { src, status };
+}
+
+// 실시간 가격을 받아온다. 60초 안에 받은 값이 있으면 다시 요청하지 않는다.
+async function loadLive(card, force = false) {
+  if (!WORKER_URL) return;
+  const cur = live.get(card.id);
+  if (cur && cur.state === 'loading') return cur.promise;
+  if (!force && cur && cur.state === 'ok' && Date.now() - cur.at < LIVE_TTL) return;
+  const previous = cur && cur.data;
+  const promise = (async () => {
+    try {
+      const res = await fetch(`${WORKER_URL}/api/price?id=${encodeURIComponent(card.id)}`);
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+      live.set(card.id, { state: 'ok', data, at: Date.now() });
+    } catch (e) {
+      live.set(card.id, { state: 'error', data: previous, error: String(e.message || e) });
+    }
+    paint();
+  })();
+  live.set(card.id, { state: 'loading', promise, data: previous });
+  paint();
+  return promise;
+}
 
 async function init() {
   try {
-    const data = await (await fetch('data/cards.json', { cache: 'no-cache' })).json();
-    cards = data.cards;
-    $('#updated').textContent = `마지막 갱신 ${new Date(data.updatedAt).toLocaleString('ko-KR')} · 카드 ${cards.length}장`;
+    cards = (await (await fetch('data/cards.json', { cache: 'no-cache' })).json()).cards;
   } catch (e) {
-    $('#updated').textContent = '시세 데이터를 불러오지 못했습니다.';
+    $('#summary').textContent = '카드 목록을 불러오지 못했습니다.';
     return;
   }
-  $('#q').addEventListener('input', renderList);
-  renderList();
+  $('#summary').textContent = `등록 카드 ${cards.length}장 · ` + (WORKER_URL
+    ? '검색하거나 카드를 열 때 스니덩에서 현재 가격을 받아옵니다.'
+    : '실시간 조회가 설정되지 않아 저장된 가격을 보여줍니다.');
+  $('#q').value = new URLSearchParams(location.search).get('q') || '';
+  $('#q').addEventListener('input', () => {
+    paint();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(refreshShown, 400);  // 입력이 멈춘 뒤에만 조회
+  });
+  paint();
+  refreshShown();
   const fromHash = cards.find((c) => c.id === location.hash.slice(1));
   if (fromHash) select(fromHash);
 }
 
-function renderList() {
-  const q = $('#q').value.trim().toLowerCase();
-  const shown = cards.filter((c) => !q || `${c.name} ${c.productNumber || ''} ${c.id}`.toLowerCase().includes(q));
+function shownCards() {
+  const words = $('#q').value.split(/\s+/).map(norm).filter(Boolean);
+  return cards.filter((c) => {
+    if (editionFilter && edition(c) !== editionFilter) return false;
+    const hay = norm(`${c.cardNumber || ''} ${c.nameKo || ''} ${c.name} ${EDITIONS[edition(c)]} ${c.productNumber || ''} ${c.id}`);
+    return words.every((w) => hay.includes(w));
+  });
+}
+
+function refreshShown() {
+  shownCards().slice(0, LIVE_BATCH).forEach((c) => loadLive(c));
+}
+
+function paint() {
+  const count = (ed) => cards.filter((c) => !ed || edition(c) === ed).length;
+  $('#editions').replaceChildren(...[['', '전체'], ...Object.entries(EDITIONS)].map(([ed, label]) => {
+    const b = el('button', { className: 'chip', type: 'button', textContent: `${label} ${count(ed)}` });
+    b.setAttribute('aria-pressed', String(editionFilter === ed));
+    b.addEventListener('click', () => { editionFilter = ed; paint(); refreshShown(); });
+    return b;
+  }));
+
+  const shown = shownCards();
   const list = $('#list');
   list.replaceChildren(...shown.map((c) => {
+    const { src, status } = view(c);
     const b = el('button', { className: 'card', type: 'button' },
       el('img', { src: c.thumbnail ? c.thumbnail + '?size=m' : '', alt: '', loading: 'lazy' }),
       el('div', {},
-        el('div', { className: 'name', textContent: c.name }),
-        el('div', { className: 'price', textContent: money(c.minPrice, c.currency) }),
-        el('div', { className: 'meta', textContent: `매물 ${c.listingCount}건` })));
+        el('div', { className: 'meta', textContent: c.cardNumber || '' }),
+        el('div', { className: 'name', textContent: title(c) }),
+        el('div', { className: 'price', textContent: money(src.minPrice, src.currency) }),
+        el('div', { className: 'meta' }, el('span', { className: 'badge', textContent: EDITIONS[edition(c)] }), `매물 ${src.listingCount}건`),
+        el('div', { className: 'meta', textContent: status })));
     b.setAttribute('aria-pressed', String(selected === c.id));
     b.addEventListener('click', () => select(c));
     return b;
   }));
-  if (!shown.length) list.append(el('p', { className: 'note', textContent: '검색 결과가 없습니다.' }));
+  if (!shown.length) list.append(el('p', { className: 'note', textContent: '검색 결과가 없습니다. 등록된 카드 안에서만 검색됩니다.' }));
+
+  const card = cards.find((c) => c.id === selected);
+  if (card) paintDetail(card);
 }
 
-async function select(card) {
+function select(card) {
   selected = card.id;
-  history.replaceState(null, '', '#' + card.id);
-  renderList();
+  history.replaceState(null, '', location.pathname + location.search + '#' + card.id);
+  paint();
+  $('#detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  loadLive(card);
+}
+
+function paintDetail(card) {
+  const { src, status } = view(card);
   const box = $('#detail');
   box.hidden = false;
-
   const link = el('a', { href: card.url, target: '_blank', rel: 'noopener', textContent: '스니덩에서 보기' });
-  const condRows = card.conditions.map((c) =>
-    el('tr', {}, el('td', { textContent: c.name }), el('td', { textContent: money(c.price, card.currency) })));
-  const chartBox = el('div', {}, el('p', { className: 'note', textContent: '기록을 불러오는 중…' }));
-
+  const statusRow = el('div', { className: 'note status' }, el('span', { textContent: `현재 최저 판매가 · ${status}`
+    + (src.sourceCurrency ? ` · ${src.sourceCurrency} 가격을 환율 ${src.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }));
+  if (WORKER_URL) {
+    const refresh = el('button', { className: 'refresh', type: 'button', textContent: '새로고침' });
+    refresh.addEventListener('click', () => loadLive(card, true));
+    statusRow.append(refresh);
+  }
   box.replaceChildren(
-    el('h2', { textContent: card.name }),
-    el('div', { className: 'note' }, `${card.productNumber || ''} · 매물 ${card.listingCount}건 · `, link),
-    el('p', { className: 'hero', textContent: money(card.minPrice, card.currency) }),
-    el('div', { className: 'note', textContent: `현재 최저 판매가 (${dt(card.fetchedAt)} 기준)` }),
-    el('div', { className: 'cols' },
-      chartBox,
-      el('div', { className: 'side' },
-        el('h3', { textContent: '상태별 최저가' }),
-        el('table', {},
-          el('thead', {}, el('tr', {}, el('th', { textContent: '상태' }), el('th', { textContent: '최저가' }))),
-          el('tbody', {}, ...condRows)))));
-  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-
-  let points = [];
-  try {
-    points = (await (await fetch(`data/history/${card.id}.json`, { cache: 'no-cache' })).json()).points;
-  } catch (e) { /* 기록 없음 */ }
-  if (selected !== card.id) return;
-  renderHistory(chartBox, card, points.filter((p) => p.cur === card.currency));
-}
-
-function renderHistory(box, card, points) {
-  const sel = el('select', { ariaLabel: '추이를 볼 상태' }, el('option', { value: '', textContent: '전체 최저가' }));
-  const seen = new Set(points.flatMap((p) => Object.keys(p.p || {})));
-  for (const c of card.conditions) if (seen.has(c.id)) sel.append(el('option', { value: c.id, textContent: c.name }));
-  const body = el('div');
-  const draw = () => {
-    const series = points
-      .map((p) => ({ t: new Date(p.t).getTime(), v: sel.value ? (p.p || {})[sel.value] : p.min }))
-      .filter((d) => d.v != null);
-    body.replaceChildren(...chart(series, card.currency));
-  };
-  sel.addEventListener('change', draw);
-  box.replaceChildren(el('div', { className: 'chart-head' }, el('h3', { textContent: '최저가 추이' }), sel), body);
-  draw();
-}
-
-function chart(series, cur) {
-  if (series.length < 2) {
-    return [el('p', { className: 'note', textContent: series.length
-      ? `기록이 1건뿐입니다(${money(series[0].v, cur)}). 수집이 반복되면 추이 그래프가 표시됩니다.`
-      : '이 조건의 가격 기록이 아직 없습니다.' })];
-  }
-  const W = 640, H = 260, m = { l: 52, r: 16, t: 12, b: 26 };
-  const t0 = series[0].t, t1 = series[series.length - 1].t;
-  let lo = Math.min(...series.map((d) => d.v)), hi = Math.max(...series.map((d) => d.v));
-  const pad = (hi - lo) * 0.1 || hi * 0.05 || 1;
-  lo = Math.max(0, lo - pad); hi += pad;
-  const x = (t) => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r);
-  const y = (v) => H - m.b - (v - lo) / (hi - lo) * (H - m.t - m.b);
-
-  const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '최저가 추이 선 그래프' });
-  for (let i = 0; i <= 4; i++) {
-    const v = lo + (hi - lo) * i / 4;
-    svg.append(SVG('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: 'var(--grid)', 'stroke-width': 1 }));
-    const label = SVG('text', { x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end' });
-    label.textContent = compact(v);
-    svg.append(label);
-  }
-  [[t0, 'start'], [t1, 'end']].forEach(([t, anchor]) => {
-    const label = SVG('text', { x: x(t), y: H - 6, 'text-anchor': anchor });
-    label.textContent = dt(t);
-    svg.append(label);
-  });
-  svg.append(SVG('path', {
-    d: series.map((d, i) => `${i ? 'L' : 'M'}${x(d.t).toFixed(1)},${y(d.v).toFixed(1)}`).join(''),
-    fill: 'none', stroke: 'var(--series-1)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
-  const hair = SVG('line', { y1: m.t, y2: H - m.b, stroke: 'var(--text-secondary)', 'stroke-width': 1, visibility: 'hidden' });
-  const dot = SVG('circle', { r: 4, fill: 'var(--series-1)', stroke: 'var(--surface-1)', 'stroke-width': 2, visibility: 'hidden' });
-  svg.append(hair, dot);
-
-  const tipValue = el('b'), tipTime = el('span');
-  const tip = el('div', { className: 'tip' }, tipValue, tipTime);
-  const wrap = el('div', { className: 'chart-wrap' }, svg, tip);
-  const show = (d) => {
-    const px = x(d.t), py = y(d.v);
-    hair.setAttribute('x1', px); hair.setAttribute('x2', px); hair.setAttribute('visibility', 'visible');
-    dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('visibility', 'visible');
-    tipValue.textContent = money(d.v, cur);
-    tipTime.textContent = dt(d.t);
-    tip.style.display = 'block';
-    const scale = wrap.clientWidth / W;
-    const left = px * scale + 12;
-    tip.style.left = (left + tip.offsetWidth > wrap.clientWidth ? px * scale - tip.offsetWidth - 12 : left) + 'px';
-    tip.style.top = Math.max(0, py * scale - 44) + 'px';
-  };
-  const hide = () => { tip.style.display = 'none'; hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden'); };
-  svg.addEventListener('pointermove', (e) => {
-    const r = svg.getBoundingClientRect();
-    const t = t0 + ((e.clientX - r.left) / r.width * W - m.l) / (W - m.l - m.r) * (t1 - t0);
-    show(series.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
-  });
-  svg.addEventListener('pointerleave', hide);
-
-  const rows = series.slice().reverse().map((d) =>
-    el('tr', {}, el('td', { textContent: dt(d.t) }), el('td', { textContent: money(d.v, cur) })));
-  const table = el('details', {}, el('summary', { textContent: `표로 보기 (${series.length}건)` }),
-    el('div', { className: 'scroll' }, el('table', {},
-      el('thead', {}, el('tr', {}, el('th', { textContent: '시각' }), el('th', { textContent: '최저가' }))),
-      el('tbody', {}, ...rows))));
-  return [wrap, table];
+    el('div', { className: 'note', textContent: [card.cardNumber && `카드 번호 ${card.cardNumber}`, card.productNumber && `스니덩 상품 코드 ${card.productNumber}`].filter(Boolean).join(' · ') }),
+    el('h2', { textContent: title(card) }),
+    el('div', { className: 'note' }, el('span', { className: 'badge', textContent: EDITIONS[edition(card)] }),
+      `${card.nameKo ? card.name + ' · ' : ''}매물 ${src.listingCount}건 · `, link),
+    el('p', { className: 'hero', textContent: money(src.minPrice, src.currency) }),
+    statusRow,
+    el('h3', { textContent: '상태별 최저가' }),
+    el('table', {},
+      el('thead', {}, el('tr', {}, el('th', { textContent: '상태' }), el('th', { textContent: '최저가' }))),
+      el('tbody', {}, ...src.conditions.map((c) =>
+        el('tr', {}, el('td', { textContent: condName(c.name) }), el('td', { textContent: money(c.price, src.currency) }))))));
 }
 
 init();

@@ -1,0 +1,7 @@
+name = "tcg"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+# docs/ 의 시세 페이지를 같은 주소에서 서빙한다. 파일이 없는 경로(/api/...)만 worker.js 로 간다.
+[assets]
+directory = "../docs"
