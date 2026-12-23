@@ -25,7 +25,10 @@
   .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 16px; }
   input[type=search] { font: inherit; color: inherit; background: var(--surface-1); width: 100%;
     border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
-  .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .filters .label { font-size: 12px; color: var(--text-secondary); width: 32px; }
+  #grades { margin-bottom: 16px; }
+  tr.sel td { font-weight: 700; }
   .chip { font: inherit; font-size: 13px; color: var(--text-secondary); background: var(--surface-1);
     border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
   .chip[aria-pressed=true] { color: var(--surface-1); background: var(--text-primary); border-color: var(--text-primary); }
@@ -64,6 +67,7 @@
   <p class="sub" id="summary">불러오는 중…</p>
   <input type="search" id="q" placeholder="카드 번호나 이름으로 검색 (예: S-P 104, sv4a 349, 리자몽)" aria-label="카드 검색">
   <div class="filters" id="editions" role="group" aria-label="판본"></div>
+  <div class="filters" id="grades" role="group" aria-label="등급"></div>
   <div class="grid" id="list"></div>
   <section id="detail" hidden></section>
   <footer>가격은 SNKRDUNK 상품 페이지에 표시된 현재 최저 판매가입니다. 실제 체결가가 아닙니다.</footer>
@@ -90,7 +94,22 @@ const edition = (c) => EDITIONS[c.edition] ? c.edition : 'jp';
 const condName = (n) => n.replace(' or under', ' 이하').replace('Other Graded', '기타 등급');
 const norm = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');  // 띄어쓰기·기호 무시: "s-p 104" = "sp104"
 
-let cards = [], selected = null, editionFilter = '', searchTimer = null;
+let cards = [], grades = [], selected = null, editionFilter = '', gradeFilter = '', searchTimer = null;
+
+// 선택한 등급의 최저가. 등급을 고르지 않았으면 카드 전체 최저가.
+const priceOf = (src) => gradeFilter
+  ? ((src.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null)
+  : src.minPrice;
+const gradeLabel = () => gradeFilter ? condName((grades.find((g) => g.id === gradeFilter) || {}).name || gradeFilter) : '';
+
+function chips(box, label, options, current, onPick) {
+  box.replaceChildren(el('span', { className: 'label', textContent: label }), ...options.map(([value, text]) => {
+    const b = el('button', { className: 'chip', type: 'button', textContent: text });
+    b.setAttribute('aria-pressed', String(current === value));
+    b.addEventListener('click', () => onPick(value));
+    return b;
+  }));
+}
 const live = new Map();  // id -> { state: 'loading' | 'ok' | 'error', data, at, error }
 
 // 화면에 쓸 가격: 실시간 값이 있으면 그 값, 없으면 목록을 만들 때 저장한 값.
@@ -138,7 +157,12 @@ async function init() {
   $('#summary').textContent = `등록 카드 ${cards.length}장 · ` + (WORKER_URL
     ? '검색하거나 카드를 열 때 스니덩에서 현재 가격을 받아옵니다.'
     : '실시간 조회가 설정되지 않아 저장된 가격을 보여줍니다.');
-  $('#q').value = new URLSearchParams(location.search).get('q') || '';
+  // 등급 목록: 카드들이 가진 상태(A~D, PSA, BGS, ARS …)를 스니덩 순서대로 모은다.
+  for (const c of cards) for (const g of c.conditions) if (!grades.some((x) => x.id === g.id)) grades.push({ id: g.id, name: g.name });
+  const params = new URLSearchParams(location.search);
+  $('#q').value = params.get('q') || '';
+  if (EDITIONS[params.get('edition')]) editionFilter = params.get('edition');
+  if (grades.some((g) => g.id === params.get('grade'))) gradeFilter = params.get('grade');
   $('#q').addEventListener('input', () => {
     paint();
     clearTimeout(searchTimer);
@@ -165,12 +189,10 @@ function refreshShown() {
 
 function paint() {
   const count = (ed) => cards.filter((c) => !ed || edition(c) === ed).length;
-  $('#editions').replaceChildren(...[['', '전체'], ...Object.entries(EDITIONS)].map(([ed, label]) => {
-    const b = el('button', { className: 'chip', type: 'button', textContent: `${label} ${count(ed)}` });
-    b.setAttribute('aria-pressed', String(editionFilter === ed));
-    b.addEventListener('click', () => { editionFilter = ed; paint(); refreshShown(); });
-    return b;
-  }));
+  chips($('#editions'), '판본', [['', '전체'], ...Object.entries(EDITIONS)].map(([ed, label]) => [ed, `${label} ${count(ed)}`]),
+    editionFilter, (ed) => { editionFilter = ed; paint(); refreshShown(); });
+  chips($('#grades'), '등급', [['', '전체 최저가'], ...grades.map((g) => [g.id, condName(g.name)])],
+    gradeFilter, (g) => { gradeFilter = g; paint(); });
 
   const shown = shownCards();
   const list = $('#list');
@@ -181,8 +203,9 @@ function paint() {
       el('div', {},
         el('div', { className: 'meta', textContent: c.cardNumber || '' }),
         el('div', { className: 'name', textContent: title(c) }),
-        el('div', { className: 'price', textContent: money(src.minPrice, src.currency) }),
-        el('div', { className: 'meta' }, el('span', { className: 'badge', textContent: EDITIONS[edition(c)] }), `매물 ${src.listingCount}건`),
+        el('div', { className: 'price', textContent: money(priceOf(src), src.currency) }),
+        el('div', { className: 'meta' }, el('span', { className: 'badge', textContent: EDITIONS[edition(c)] }),
+          gradeFilter ? `${gradeLabel()} 최저가` : `매물 ${src.listingCount}건`),
         el('div', { className: 'meta', textContent: status })));
     b.setAttribute('aria-pressed', String(selected === c.id));
     b.addEventListener('click', () => select(c));
@@ -207,7 +230,7 @@ function paintDetail(card) {
   const box = $('#detail');
   box.hidden = false;
   const link = el('a', { href: card.url, target: '_blank', rel: 'noopener', textContent: '스니덩에서 보기' });
-  const statusRow = el('div', { className: 'note status' }, el('span', { textContent: `현재 최저 판매가 · ${status}`
+  const statusRow = el('div', { className: 'note status' }, el('span', { textContent: `${gradeFilter ? gradeLabel() + ' ' : ''}현재 최저 판매가 · ${status}`
     + (src.sourceCurrency ? ` · ${src.sourceCurrency} 가격을 환율 ${src.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }));
   if (WORKER_URL) {
     const refresh = el('button', { className: 'refresh', type: 'button', textContent: '새로고침' });
@@ -219,13 +242,13 @@ function paintDetail(card) {
     el('h2', { textContent: title(card) }),
     el('div', { className: 'note' }, el('span', { className: 'badge', textContent: EDITIONS[edition(card)] }),
       `${card.nameKo ? card.name + ' · ' : ''}매물 ${src.listingCount}건 · `, link),
-    el('p', { className: 'hero', textContent: money(src.minPrice, src.currency) }),
+    el('p', { className: 'hero', textContent: money(priceOf(src), src.currency) }),
     statusRow,
     el('h3', { textContent: '상태별 최저가' }),
     el('table', {},
       el('thead', {}, el('tr', {}, el('th', { textContent: '상태' }), el('th', { textContent: '최저가' }))),
       el('tbody', {}, ...src.conditions.map((c) =>
-        el('tr', {}, el('td', { textContent: condName(c.name) }), el('td', { textContent: money(c.price, src.currency) }))))));
+        el('tr', { className: c.id === gradeFilter ? 'sel' : '' }, el('td', { textContent: condName(c.name) }), el('td', { textContent: money(c.price, src.currency) }))))));
 }
 
 init();
