@@ -40,7 +40,8 @@ const EDITION_RE = {
 };
 const isEdition = (name, edition) => EDITION_RE[edition].some((re) => re.test(name));
 // 판본을 골랐을 때 검색어에 덧붙이는 말. 이 말이 있어야 스니덩이 그 판본 카드를 찾아 준다.
-const EDITION_KEYWORD = { en: ' EN', kr: ' Korean Ver.' };
+// 한글판은 이름에 "(Korean Ver.)" 또는 "[KR]" 로 적혀 있다. 둘 다 찾아 주는 검색어는 일본어 "韓国" 뿐이다.
+const EDITION_KEYWORD = { en: ' EN', kr: ' 韓国' };
 
 // 포켓몬 이름 변환표 (영어 <-> 한글). 긴 이름부터 맞춰 "뮤츠" 가 "뮤" 로 잘리지 않게 한다.
 const byLength = (a, b) => b.length - a.length;
