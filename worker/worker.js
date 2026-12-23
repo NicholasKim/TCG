@@ -50,6 +50,39 @@ const KO_TO_EN = new Map(Object.entries(POKEMON_KO).map(([en, ko]) => [ko, en]))
 const EN_NAME_RE = new RegExp(`(?<![A-Za-z])(${Object.keys(POKEMON_KO).sort(byLength).map(escapeRe).join('|')})(?![A-Za-z])`, 'gi');
 const KO_NAME_RE = new RegExp([...KO_TO_EN.keys()].sort(byLength).map(escapeRe).join('|'), 'g');
 
+const AUTH_COOKIE = 'tcg_auth';
+const AUTH_DAYS = 30;
+
+// 쿠키에는 비밀번호 대신 그 해시를 넣는다. 비밀번호를 바꾸면 기존 쿠키는 모두 무효가 된다.
+async function authToken(password) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`tcg-auth:${password}`));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function loginPage(message, status) {
+  const html = `<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>포켓몬 카드 시세</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; }
+  form { display: grid; gap: 12px; width: min(280px, 80vw); }
+  h1 { font-size: 18px; margin: 0; }
+  input, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #8888; }
+  button { cursor: pointer; font-weight: 700; }
+  p { margin: 0; font-size: 13px; color: #d03b3b; min-height: 1em; }
+</style></head><body>
+<form method="post" action="/login">
+  <h1>포켓몬 카드 시세</h1>
+  <input type="password" name="password" placeholder="비밀번호" inputmode="numeric" autocomplete="current-password" autofocus required>
+  <button type="submit">들어가기</button>
+  <p>${message}</p>
+</form></body></html>`;
+  return new Response(html, { status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
+
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin') || '';
@@ -62,16 +95,39 @@ export default {
     });
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
-    if (request.method !== 'GET') return json({ error: 'GET 만 지원합니다' }, 405);
 
     const url = new URL(request.url);
+
+    // 비밀번호 잠금. 비밀번호는 코드에 두지 않고 Cloudflare 시크릿(SITE_PASSWORD)에서 읽는다.
+    if (!env.SITE_PASSWORD) return loginPage('사이트 비밀번호가 설정되지 않았습니다. (wrangler secret put SITE_PASSWORD)', 503);
+    const token = await authToken(env.SITE_PASSWORD);
+    if (url.pathname === '/login' && request.method === 'POST') {
+      const form = await request.formData().catch(() => null);
+      if (!form || form.get('password') !== env.SITE_PASSWORD) return loginPage('비밀번호가 맞지 않습니다.', 401);
+      return new Response(null, {
+        status: 303,
+        headers: {
+          Location: '/',
+          'Set-Cookie': `${AUTH_COOKIE}=${token}; Path=/; Max-Age=${AUTH_DAYS * 86400}; HttpOnly; Secure; SameSite=Lax`,
+        },
+      });
+    }
+    const cookies = request.headers.get('Cookie') || '';
+    if (!cookies.split(/;\s*/).includes(`${AUTH_COOKIE}=${token}`)) {
+      return url.pathname.startsWith('/api/') ? json({ error: '비밀번호 입력이 필요합니다' }, 401) : loginPage('', 401);
+    }
+
+    if (request.method !== 'GET') return json({ error: 'GET 만 지원합니다' }, 405);
+    // 잠금을 통과한 요청 중 /api/ 가 아닌 것은 docs/ 의 정적 파일로 넘긴다.
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+
     const param = (name) => (url.searchParams.get(name) || '').trim();
     try {
       if (url.pathname === '/api/price') {
         const id = param('id');
         if (!/^\d{1,10}$/.test(id)) return json({ error: 'id 는 숫자여야 합니다' }, 400);
         const card = await cached(`price/${id}`, PRICE_TTL, ctx, () => fetchCard(id, ctx));
-        return json(card, 200, { 'Cache-Control': `public, max-age=${PRICE_TTL}` });
+        return json(card, 200, { 'Cache-Control': `private, max-age=${PRICE_TTL}` });
       }
       if (url.pathname === '/api/search') {
         const q = param('q').slice(0, 80);
@@ -80,14 +136,14 @@ export default {
         if (!q) return json({ error: '검색어(q)가 필요합니다' }, 400);
         const key = `search/${edition}/${page}/${encodeURIComponent(q.toLowerCase())}`;
         const result = await cached(key, SEARCH_TTL, ctx, () => searchAll(q, edition, page, ctx));
-        return json(result, 200, { 'Cache-Control': `public, max-age=${SEARCH_TTL}` });
+        return json(result, 200, { 'Cache-Control': `private, max-age=${SEARCH_TTL}` });
       }
       if (url.pathname === '/api/history') {
         const id = param('id');
         if (!/^\d{1,10}$/.test(id)) return json({ error: 'id 는 숫자여야 합니다' }, 400);
         const grade = GRADE_OPTION[param('grade')] ? param('grade') : '';
         const result = await cached(`history/${id}/${grade}`, HISTORY_TTL, ctx, () => fetchHistory(id, grade, ctx));
-        return json(result, 200, { 'Cache-Control': `public, max-age=${HISTORY_TTL}` });
+        return json(result, 200, { 'Cache-Control': `private, max-age=${HISTORY_TTL}` });
       }
       return json({ error: '없는 주소입니다' }, 404);
     } catch (e) {
@@ -104,7 +160,7 @@ async function cached(key, ttl, ctx, produce) {
   if (hit) return hit.json();
   const value = await produce();
   ctx.waitUntil(cache.put(cacheKey, new Response(JSON.stringify(value), {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${ttl}` },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': `private, max-age=${ttl}` },
   })));
   return value;
 }

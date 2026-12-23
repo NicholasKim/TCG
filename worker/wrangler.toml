@@ -2,6 +2,9 @@ name = "tcg"
 main = "worker.js"
 compatibility_date = "2026-06-01"
 
-# docs/ 의 시세 페이지를 같은 주소에서 서빙한다. 파일이 없는 경로(/api/...)만 worker.js 로 간다.
+# docs/ 의 시세 페이지를 같은 주소에서 서빙한다. 비밀번호 잠금을 위해 모든 요청이 먼저 worker.js 를 거치고,
+# 통과한 요청만 worker.js 가 ASSETS 로 넘긴다. 비밀번호는 `npx wrangler secret put SITE_PASSWORD` 로 넣는다.
 [assets]
 directory = "../docs"
+binding = "ASSETS"
+run_worker_first = true

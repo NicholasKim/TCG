@@ -187,6 +187,7 @@ async function loadTrend(card) {
 
 async function api(path) {
   const res = await fetch(API + path);
+  if (res.status === 401) { location.reload(); throw new Error('비밀번호 입력이 필요합니다'); }  // 잠금 쿠키 만료 → 비밀번호 화면으로
   const data = await res.json();
   if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
