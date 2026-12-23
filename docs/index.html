@@ -402,12 +402,22 @@ function paintKream(card) {
   if (kreamShown === card.id) return;
   kreamShown = card.id;
 
-  const name = card.pokemonKo || card.name;
+  // 크림의 "카드명 검색"은 카드 이름(한글·영문)에 검색어가 그대로 이어져 들어 있는지만 본다. 카드번호로는 찾지 못한다.
+  // 크림 영문 이름은 "Pokemon TCG {이름 희귀도} {세트 이름} (Japanese Ver.)" 꼴이라 스니덩 이름의 앞부분과 겹친다.
+  const base = card.name.split(/[\[(]|\s:/)[0].trim();          // "Charizard ex SAR"
+  const set = (card.name.match(/\(([^)]*)\)\s*$/) || [])[1];
+  const setName = set && (set.match(/"([^"]+)"/) || [])[1];      // "Shiny Treasure ex"
+  const num = (card.cardNumber || '').match(/^(\S+) (\d+)\/(\d+)$/);
+  const model = num && `${num[1].toUpperCase()}${num[2]}-${num[3]}`;  // 크림 모델번호 표기: SV4A349-190
+
+  const pair = (text, label) => [el('span', { className: 'copy-value', textContent: text }), copyButton(label, text)];
   $('#kream-controls').replaceChildren(
-    el('p', { className: 'note', textContent: '아래는 크림 화면 그대로입니다. 복사한 값을 크림 화면의 "카드명 검색" 칸에 붙여 넣어 찾아 주세요.' }),
+    el('p', { className: 'note', textContent: '아래는 크림 화면 그대로입니다. 크림의 "카드명 검색"은 카드 이름으로만 찾고 카드번호로는 찾지 못합니다. 아래 검색어를 복사해 붙여 넣어 주세요.' }),
     el('div', { className: 'row' },
-      ...(card.cardNumber ? [el('span', { className: 'copy-value', textContent: card.cardNumber }), copyButton('카드번호 복사', card.cardNumber)] : []),
-      el('span', { className: 'copy-value', textContent: name }), copyButton('이름 복사', name)));
+      ...pair(base, '검색어 복사'),
+      ...(setName ? pair(`${base} ${setName}`, '세트까지 복사') : []),
+      ...(card.pokemonKo ? pair(card.pokemonKo, '한글 이름 복사') : [])),
+    ...(model ? [el('p', { className: 'note', textContent: `같은 카드인지는 크림 카드를 눌렀을 때 나오는 모델번호로 확인하세요: ${model} (또는 ${num[1].toUpperCase()}-${num[2]}-${num[3]})` })] : []));
 }
 
 // 거래가 추이 그래프(기간 선택)와 최근 거래 내역.
