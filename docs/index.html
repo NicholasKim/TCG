@@ -331,10 +331,6 @@ function select(card) {
   loadTrend(card);
 }
 
-// 크림은 자동 조회를 막고 있어 검색 화면으로 가는 링크만 만든다.
-const kreamQuery = (card) => [card.pokemonKo, (card.cardNumber || '').replace(/^.*\s/, '')].filter(Boolean).join(' ') || card.name;
-const kreamUrl = (card) => 'https://kream.co.kr/search?keyword=' + encodeURIComponent(kreamQuery(card));
-
 function paintDetail() {
   const card = cards.find((c) => c.id === selected);
   if (!card) return;
@@ -411,8 +407,7 @@ function paintKream(card) {
     el('p', { className: 'note', textContent: '아래는 크림 화면 그대로입니다. 복사한 값을 크림 화면의 "카드명 검색" 칸에 붙여 넣어 찾아 주세요.' }),
     el('div', { className: 'row' },
       ...(card.cardNumber ? [el('span', { className: 'copy-value', textContent: card.cardNumber }), copyButton('카드번호 복사', card.cardNumber)] : []),
-      el('span', { className: 'copy-value', textContent: name }), copyButton('이름 복사', name),
-      el('a', { href: kreamUrl(card), target: '_blank', rel: 'noopener', textContent: '새 탭에서 크림 검색 ↗' })));
+      el('span', { className: 'copy-value', textContent: name }), copyButton('이름 복사', name)));
 }
 
 // 거래가 추이 그래프(기간 선택)와 최근 거래 내역.
