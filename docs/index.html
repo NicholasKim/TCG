@@ -340,7 +340,8 @@ function paintDetail() {
       el('span', { textContent: `${gradeFilter ? GRADE_NAME[gradeFilter] : '전체'} 현재 최저 판매가${status ? ' · ' + status : ''}`
         + (data && data.sourceCurrency ? ` · ${data.sourceCurrency} 가격을 환율 ${data.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }),
       refresh),
-    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗'), market(kreamUrl(card), '크림에서 검색 ↗')),
+    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗'), market(kreamUrl(card), '크림에서 검색 ↗'),
+      market('https://content.kream.co.kr/tcg-chart/pokemon', '크림 포켓몬 시세표 ↗')),
     ...trendSection(card),
     el('h3', { textContent: '등급별 최저가 (스니덩)' }),
     data
