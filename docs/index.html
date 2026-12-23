@@ -78,10 +78,10 @@
   #kream iframe { display: block; width: 100%; height: 760px; border: 1px solid var(--border); border-radius: 10px; margin-top: 12px; background: #fff; }
   #kream a { color: var(--accent); }
   #kream .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
-  #kream input { font: inherit; font-size: 13px; color: inherit; background: var(--surface-1); flex: 1; min-width: 220px;
-    border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
-  #kream .row button:not(.chip) { font: inherit; font-size: 13px; color: inherit; background: var(--surface-1); cursor: pointer;
+  #kream .row button { font: inherit; font-size: 13px; color: inherit; background: var(--surface-1); cursor: pointer;
     border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
+  #kream .copy-value { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; margin-left: 8px; }
+  #kream .copy-value:first-child { margin-left: 0; }
   .group { font-size: 15px; margin: 20px 0 8px; }
   .group:first-child { margin-top: 0; }
   .markets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
@@ -318,7 +318,6 @@ function closeDetail() {
   kreamShown = '';
   $('#detail').hidden = true;
   $('#kream').hidden = true;
-  $('#kream iframe').removeAttribute('src');
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -383,71 +382,37 @@ function paintDetail() {
       : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' })));
 }
 
-// 크림 시세표 화면을 그대로 끼워 넣는다. 크림은 자동 조회를 막고 있어 값을 읽어 올 수는 없고,
-// 사용자의 브라우저가 크림 화면을 직접 여는 방식이다. 카드별 주소가 없어 등급만 맞춰서 연다.
+// 크림 시세표 화면을 그대로 끼워 넣는다. 크림은 자동 조회를 막고 있어 값을 읽어 올 수 없고, 끼워 넣은
+// 화면의 검색 칸에 글자를 넣을 수도 없다. 그래서 주소는 시세표 첫 화면으로 고정하고(카드를 바꿔도 다시
+// 불러오지 않는다), 고른 카드의 번호를 복사해 크림 화면의 "카드명 검색" 칸에 붙여 넣게 한다.
 const KREAM_CHART = 'https://content.kream.co.kr/tcg-chart/pokemon';
-const KREAM_GRADE = { psa_10: 'PSA 10', psa_9: 'PSA 9', like_new: 'Ungraded', minor_scratches: 'Ungraded',
-  moderate_scratches: 'Ungraded', significant_damage: 'Ungraded' };
-let kreamTab = 'chart';   // 'chart' 시세표 | 'search' 크림 검색 화면
-let kreamShown = '';      // 지금 그려 둔 상태. 같으면 다시 그리지 않아 입력 중인 글자와 화면이 유지된다.
-const kreamSaved = (card) => { try { return localStorage.getItem(`kream:${card.id}`) || ''; } catch (e) { return ''; } };
+let kreamShown = '';  // 지금 버튼을 그려 둔 카드. 같으면 다시 그리지 않는다.
+
+function copyButton(label, text) {
+  const b = el('button', { type: 'button', textContent: label });
+  b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(text); b.textContent = '복사됨'; }
+    catch (e) { b.textContent = '복사 실패'; }
+    setTimeout(() => { b.textContent = label; }, 1500);
+  });
+  return b;
+}
 
 function paintKream(card) {
   const box = $('#kream');
   box.hidden = false;
-  const grade = KREAM_GRADE[gradeFilter];
-  const product = kreamSaved(card);  // 이 카드에 연결해 둔 크림 상품 번호
-  const state = [card.id, kreamTab, grade || '', product].join('|');
-  if (state === kreamShown) return;
-  kreamShown = state;
+  const frame = box.querySelector('iframe');
+  if (frame.getAttribute('src') !== KREAM_CHART) frame.setAttribute('src', KREAM_CHART);
+  if (kreamShown === card.id) return;
+  kreamShown = card.id;
 
-  const params = new URLSearchParams();
-  if (grade) params.set('grade', grade);
-  if (product) params.set('product', product);
-  const query = params.toString();
-  const src = kreamTab === 'search' ? kreamUrl(card) : KREAM_CHART + (query ? `?${query}` : '');
-  box.querySelector('iframe').setAttribute('src', src);
-
-  const tabs = el('div', { className: 'row', role: 'group' }, ...[['chart', '시세표'], ['search', '크림 검색 결과']].map(([key, label]) => {
-    const b = el('button', { className: 'chip', type: 'button', textContent: label });
-    b.setAttribute('aria-pressed', String(kreamTab === key));
-    b.addEventListener('click', () => { kreamTab = key; paintKream(card); });
-    return b;
-  }), el('a', { href: kreamUrl(card), target: '_blank', rel: 'noopener', textContent: '새 탭에서 크림 검색 ↗' }));
-
-  // 크림 시세표는 이름 검색을 받지 않고 크림 상품 번호로만 특정 카드를 연다.
-  // 번호는 자동으로 알아낼 수 없어 한 번 붙여 넣으면 이 브라우저에 기억해 둔다.
-  const input = el('input', { type: 'text', value: product, placeholder: '크림 상품 주소나 번호 (예: https://kream.co.kr/products/123456)' });
-  input.setAttribute('aria-label', '크림 상품 주소나 번호');
-  const save = el('button', { type: 'button', textContent: product ? '변경' : '이 카드에 연결' });
-  const apply = () => {
-    const id = (input.value.match(/(\d{3,})\s*$|products\/(\d+)/) || []).slice(1).find(Boolean) || '';
-    try { if (id) localStorage.setItem(`kream:${card.id}`, id); else localStorage.removeItem(`kream:${card.id}`); } catch (e) { /* 저장 불가 */ }
-    kreamTab = 'chart';
-    paintKream(card);
-  };
-  save.addEventListener('click', apply);
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') apply(); });
-
-  // 끼워 넣은 크림 화면의 검색 칸에는 우리가 글자를 넣을 수 없어, 붙여 넣을 이름을 복사해 준다.
-  const term = card.pokemonKo || card.name;
-  const copy = el('button', { type: 'button', textContent: '이름 복사' });
-  copy.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(term); copy.textContent = '복사됨'; }
-    catch (e) { copy.textContent = '복사 실패'; }
-    setTimeout(() => { copy.textContent = '이름 복사'; }, 1500);
-  });
-
+  const name = card.pokemonKo || card.name;
   $('#kream-controls').replaceChildren(
-    el('p', { className: 'note', textContent: kreamTab === 'search'
-      ? `크림에서 "${kreamQuery(card)}"로 검색한 화면입니다. 화면이 비어 있으면 크림이 끼워 넣기를 막은 것이니 "새 탭에서 크림 검색"을 써 주세요.`
-      : product
-        ? `크림 시세표에서 연결해 둔 상품(번호 ${product})을 엽니다${grade ? ` · ${grade} 기준` : ''}.`
-        : `크림 시세표 화면입니다${grade ? ` (${grade} 기준)` : ''}. 크림 상품을 연결하면 다음부터 이 카드로 바로 열립니다.` }),
-    tabs,
-    kreamTab === 'chart' ? el('div', { className: 'row' },
-      el('span', { className: 'note', textContent: `크림 화면의 "카드명 검색" 칸에 붙여 넣을 이름: ${term}` }), copy) : '',
-    el('div', { className: 'row' }, input, save));
+    el('p', { className: 'note', textContent: '아래는 크림 화면 그대로입니다. 복사한 값을 크림 화면의 "카드명 검색" 칸에 붙여 넣어 찾아 주세요.' }),
+    el('div', { className: 'row' },
+      ...(card.cardNumber ? [el('span', { className: 'copy-value', textContent: card.cardNumber }), copyButton('카드번호 복사', card.cardNumber)] : []),
+      el('span', { className: 'copy-value', textContent: name }), copyButton('이름 복사', name),
+      el('a', { href: kreamUrl(card), target: '_blank', rel: 'noopener', textContent: '새 탭에서 크림 검색 ↗' })));
 }
 
 // 거래가 추이 그래프(기간 선택)와 최근 거래 내역.
