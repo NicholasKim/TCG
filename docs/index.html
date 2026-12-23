@@ -75,7 +75,10 @@
   .source { font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--accent); margin: 0 0 6px; }
   #kream { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 16px; }
   #kream h2 { font-size: 17px; margin: 0 0 4px; }
-  #kream iframe { display: block; width: 100%; height: 760px; border: 1px solid var(--border); border-radius: 10px; margin-top: 12px; background: #fff; }
+  /* 크림 화면의 윗부분을 가리기 위해, 긴 iframe 을 위로 끌어올리고 바깥 상자에서 스크롤한다. */
+  .kream-frame { height: 760px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; margin-top: 12px; background: #fff; }
+  #kream iframe { display: block; width: 100%; height: 6000px; border: 0; background: #fff; }
+  #kream .offset { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   #kream a { color: var(--accent); }
   #kream .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
   #kream input { font: inherit; font-size: 13px; color: inherit; background: var(--surface-1); flex: 1; min-width: 220px;
@@ -121,7 +124,7 @@
     <div class="source">크림 (KREAM)</div>
     <h2>크림 포켓몬 카드 시세표</h2>
     <div id="kream-controls"></div>
-    <iframe title="크림 포켓몬 카드 시세표" loading="lazy" referrerpolicy="no-referrer"></iframe>
+    <div class="kream-frame"><iframe title="크림 포켓몬 카드 시세표" loading="lazy" referrerpolicy="no-referrer"></iframe></div>
   </section>
   <dialog id="viewer" aria-label="카드 이미지 확대">
     <img alt="">
@@ -377,6 +380,21 @@ const KREAM_CHART = 'https://content.kream.co.kr/tcg-chart/pokemon';
 const KREAM_GRADE = { psa_10: 'PSA 10', psa_9: 'PSA 9', like_new: 'Ungraded', minor_scratches: 'Ungraded',
   moderate_scratches: 'Ungraded', significant_damage: 'Ungraded' };
 let kreamTab = 'chart';   // 'chart' 시세표 | 'search' 크림 검색 화면
+// 시세표에서 "카드 시세" 목록 위쪽(상단 메뉴와 시장 요약)을 가리는 높이(px). 크림 화면 구조를 읽을 수 없어
+// 기본값은 어림값이고, 사용자가 조절한 값을 브라우저에 기억한다.
+const KREAM_CUT_DEFAULT = 600, KREAM_CUT_STEP = 40;
+const kreamCut = () => { try { const v = parseInt(localStorage.getItem('kream:cut'), 10); return Number.isFinite(v) ? v : KREAM_CUT_DEFAULT; } catch (e) { return KREAM_CUT_DEFAULT; } };
+function applyKreamCut() {
+  const cut = kreamTab === 'chart' ? kreamCut() : 0;
+  $('#kream iframe').style.marginTop = `-${cut}px`;
+  const label = $('#kream .offset');
+  if (label) label.textContent = `위쪽 ${cut}px 가림`;
+}
+function moveKreamCut(delta) {
+  const next = Math.max(0, delta === null ? KREAM_CUT_DEFAULT : kreamCut() + delta);
+  try { localStorage.setItem('kream:cut', String(next)); } catch (e) { /* 저장 불가 */ }
+  applyKreamCut();
+}
 let kreamShown = '';      // 지금 그려 둔 상태. 같으면 다시 그리지 않아 입력 중인 글자와 화면이 유지된다.
 const kreamSaved = (card) => { try { return localStorage.getItem(`kream:${card.id}`) || ''; } catch (e) { return ''; } };
 
@@ -424,7 +442,19 @@ function paintKream(card) {
         ? `크림 시세표에서 연결해 둔 상품(번호 ${product})을 엽니다${grade ? ` · ${grade} 기준` : ''}.`
         : `크림 시세표 화면입니다${grade ? ` (${grade} 기준)` : ''}. 크림 상품을 연결하면 다음부터 이 카드로 바로 열립니다.` }),
     tabs,
-    el('div', { className: 'row' }, input, save));
+    el('div', { className: 'row' }, input, save),
+    kreamTab === 'chart' ? el('div', { className: 'row' },
+      el('span', { className: 'offset' }),
+      cutButton('▲ 덜 가리기', -KREAM_CUT_STEP), cutButton('▼ 더 가리기', KREAM_CUT_STEP), cutButton('기본값', null),
+      el('span', { className: 'note', textContent: '"카드 시세" 제목이 맨 위에 오도록 맞춰 주세요.' })) : '');
+  $('#kream .kream-frame').scrollTop = 0;
+  applyKreamCut();
+}
+
+function cutButton(text, delta) {
+  const b = el('button', { type: 'button', textContent: text });
+  b.addEventListener('click', () => moveKreamCut(delta));
+  return b;
 }
 
 // 거래가 추이 그래프(기간 선택)와 최근 거래 내역.
