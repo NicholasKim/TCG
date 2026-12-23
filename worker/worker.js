@@ -64,7 +64,7 @@ function loginPage(message, status) {
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>포켓몬 카드 시세</title>
+<title>포켓몬 시세 검색</title>
 <style>
   :root { color-scheme: light dark; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; font-family: system-ui, sans-serif; }
@@ -75,7 +75,7 @@ function loginPage(message, status) {
   p { margin: 0; font-size: 13px; color: #d03b3b; min-height: 1em; }
 </style></head><body>
 <form method="post" action="/login">
-  <h1>포켓몬 카드 시세</h1>
+  <h1>포켓몬 시세 검색</h1>
   <input type="password" name="password" placeholder="비밀번호" inputmode="numeric" autocomplete="current-password" autofocus required>
   <button type="submit">들어가기</button>
   <p>${message}</p>
