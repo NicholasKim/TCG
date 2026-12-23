@@ -89,15 +89,6 @@
     background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 20px; }
   .more[hidden] { display: none; }
   .source { font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--accent); margin: 0 0 6px; }
-  #kream { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 16px; }
-  #kream h2 { font-size: 17px; margin: 0 0 4px; }
-  #kream iframe { display: block; width: 100%; height: 760px; border: 1px solid var(--border); border-radius: 10px; margin-top: 12px; background: #fff; }
-  #kream a { color: var(--accent); }
-  #kream .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
-  #kream .row button { font: inherit; font-size: 13px; color: inherit; background: var(--surface-1); cursor: pointer;
-    border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
-  #kream .copy-value { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; margin-left: 8px; }
-  #kream .copy-value:first-child { margin-left: 0; }
   .group { font-size: 15px; margin: 20px 0 8px; }
   .group:first-child { margin-top: 0; }
   .markets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
@@ -136,12 +127,6 @@
   <div id="list"></div>
   <button class="more" id="more" type="button" hidden>더 보기</button>
   <section id="detail" hidden></section>
-  <section id="kream" hidden>
-    <div class="source">크림 (KREAM)</div>
-    <h2>크림 포켓몬 카드 시세표</h2>
-    <div id="kream-controls"></div>
-    <iframe title="크림 포켓몬 카드 시세표"></iframe>
-  </section>
   <dialog id="viewer" aria-label="카드 이미지 확대">
     <img alt="">
     <button type="button" aria-label="닫기">×</button>
@@ -254,7 +239,7 @@ async function api(path) {
 }
 
 // 스니덩에서 검색한다. page 가 1 이면 새 검색, 그보다 크면 결과를 이어 붙인다.
-// 새 검색(page 1)을 시작하면 열려 있던 상세 화면과 크림 상자를 닫는다. keepDetail 은 주소의 #카드ID 로
+// 새 검색(page 1)을 시작하면 열려 있던 상세 화면을 닫는다. keepDetail 은 주소의 #카드ID 로
 // 처음 열 때처럼 상세 화면을 유지해야 하는 경우에만 쓴다.
 async function runSearch(page = 1, keepDetail = false) {
   if (page === 1 && !keepDetail) closeDetail();
@@ -384,15 +369,11 @@ function paint() {
   $('#more').hidden = showSaved || !(search.state === 'ok' && search.page < search.totalPages);
 
   if (selected) paintDetail();
-  const open = findCard(selected);
-  if (open) paintKream(open); else { $('#kream').hidden = true; kreamShown = ''; }
 }
 
 function closeDetail() {
   selected = null;
-  kreamShown = '';
   $('#detail').hidden = true;
-  $('#kream').hidden = true;
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -451,53 +432,6 @@ function paintDetail() {
             el('tr', { className: c.id === gradeFilter ? 'sel' : '' },
               el('td', { textContent: GRADE_NAME[c.id] || c.name }), el('td', { textContent: money(c.price) })))))
       : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' })));
-}
-
-// 크림 시세표 화면을 그대로 끼워 넣는다. 크림은 자동 조회를 막고 있어 값을 읽어 올 수 없고, 끼워 넣은
-// 화면의 검색 칸에 글자를 넣을 수도 없다. 그래서 주소는 시세표 첫 화면으로 고정하고(카드를 바꿔도 다시
-// 불러오지 않는다), 고른 카드의 번호를 복사해 크림 화면의 "카드명 검색" 칸에 붙여 넣게 한다.
-const KREAM_CHART = 'https://content.kream.co.kr/tcg-chart/pokemon';
-let kreamShown = '';  // 지금 버튼을 그려 둔 카드. 같으면 다시 그리지 않는다.
-
-function copyButton(label, text) {
-  const b = el('button', { type: 'button', textContent: label });
-  b.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(text); b.textContent = '복사됨'; }
-    catch (e) { b.textContent = '복사 실패'; }
-    setTimeout(() => { b.textContent = label; }, 1500);
-  });
-  return b;
-}
-
-function paintKream(card) {
-  const box = $('#kream');
-  box.hidden = false;
-  const frame = box.querySelector('iframe');
-  if (frame.getAttribute('src') !== KREAM_CHART) frame.setAttribute('src', KREAM_CHART);
-  if (kreamShown === card.id) return;
-  kreamShown = card.id;
-
-  // 크림의 "카드명 검색"은 카드 이름(한글·영문)에 검색어가 그대로 이어져 들어 있는지만 본다. 카드번호로는 찾지 못한다.
-  // 크림 영문 이름은 "Pokemon TCG {이름 희귀도} {세트 이름} (Japanese Ver.)" 꼴이라 스니덩 이름의 앞부분과 겹친다.
-  const base = card.name.split(/[\[(]|\s:/)[0].trim();          // "Charizard ex SAR"
-  const set = (card.name.match(/\(([^)]*)\)\s*$/) || [])[1];
-  const setName = set && (set.match(/"([^"]+)"/) || [])[1];      // "Shiny Treasure ex"
-  // 크림 한글 이름은 "포켓몬 TCG {한글 이름 희귀도} {한글 세트 이름}" 꼴이다. 포켓몬 이름을 한글로 바꾼 앞부분을 쓴다.
-  const baseKo = card.nameKo && card.nameKo.split(/[\[(]|\s:/)[0].trim()
-    .replace(/\bMEGA\b/gi, '메가').replace(/['’]s\s+/g, '의 ');   // "메가 리자몽 X ex SAR", "N의 제크로무 AR"
-  const num = (card.cardNumber || '').match(/^(\S+) (\d+)\/(\d+)$/);
-  const model = num && `${num[1].toUpperCase()}${num[2]}-${num[3]}`;  // 크림 모델번호 표기: SV4A349-190
-
-  const pair = (text, label) => [el('span', { className: 'copy-value', textContent: text }), copyButton(label, text)];
-  $('#kream-controls').replaceChildren(
-    el('p', { className: 'note', textContent: '아래는 크림 화면 그대로입니다. 크림의 "카드명 검색"은 카드 이름으로만 찾고 카드번호로는 찾지 못합니다. 아래 검색어를 복사해 붙여 넣어 주세요.' }),
-    el('div', { className: 'row' },
-      ...(baseKo ? pair(baseKo, '한글 검색어 복사') : []),
-      ...(card.pokemonKo && card.pokemonKo !== baseKo ? pair(card.pokemonKo, '포켓몬 이름만 복사') : [])),
-    el('div', { className: 'row' },
-      ...pair(base, '영문 검색어 복사'),
-      ...(setName ? pair(`${base} ${setName}`, '영문 세트까지 복사') : [])),
-    ...(model ? [el('p', { className: 'note', textContent: `같은 카드인지는 크림 카드를 눌렀을 때 나오는 모델번호로 확인하세요: ${model} (또는 ${num[1].toUpperCase()}-${num[2]}-${num[3]})` })] : []));
 }
 
 // 거래가 추이 그래프(기간 선택)와 최근 거래 내역.
