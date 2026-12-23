@@ -37,12 +37,17 @@ const GRADE_OPTION = {
 const PER_PAGE = 40;
 const SSR_RE = /<script id="__product-detail__SSR_DATA__"[^>]*>([\s\S]*?)<\/script>/;
 
-// 판본: 스니덩은 북미판 이름에 "[EN]" 이나 "[PAF EN 234/091]", "[English Ver.]" 를,
-// 한글판에 "(Korean Ver.)" 나 "[KR]" 을 붙인다. 표기가 없으면 일본판이다.
-// 스니덩에는 한글판이 프로모 몇 장뿐이라 검색 결과에서 뺀다(판본 구분은 걸러 내는 데만 쓴다).
+// 판본: 스니덩은 북미판 이름에 "[EN]" 이나 "[PAF EN 234/091]", "[English Ver.]" 를 붙인다. 표기가 없으면 일본판이다.
+// 그 밖의 언어(한국어·중국어·태국어·독일어 등)는 "(Korean Ver.)", "[CN]", "[SVP IT 150]" 처럼 적혀 있고,
+// 일본판·북미판만 보여 주므로 'other' 로 분류해 검색 결과에서 뺀다.
+const OTHER_LANG = 'KR|CN|SC|TC|ZH|TW|HK|TH|ID|IT|ES|DE|FR|PT';
 const EDITION_RE = {
   en: [/english\s*ver/i, /\[(?:[^\]]*\s)?EN(?:\s[^\]]*)?\]/],
-  kr: [/korean\s*ver/i, /\[(?:[^\]]*\s)?KR(?:\s[^\]]*)?\]/],
+  other: [
+    /\((?!english|japanese)[a-z ]+\sver\.?\)/i,                       // (Korean Ver.), (Thai Ver.)
+    /language set/i,                                                  // (12 language set)
+    new RegExp(`\\[(?:[^\\]]*\\s)?(?:${OTHER_LANG})(?:\\s[^\\]]*)?\\]`),  // [CN], [SVP IT 150] (대문자만)
+  ],
 };
 const isEdition = (name, edition) => EDITION_RE[edition].some((re) => re.test(name));
 // 판본을 골랐을 때 검색어에 덧붙이는 말. 이 말이 있어야 스니덩이 그 판본 카드를 찾아 준다.
@@ -218,8 +223,8 @@ function describe(name) {
   const nameKo = name.replace(EN_NAME_RE, (m) => { const ko = EN_TO_KO.get(m.toLowerCase()); pokemonKo = pokemonKo || ko; return ko; });
   // 세트 코드와 카드 번호가 든 [ ] 를 고른다. 판본 표기 [English Ver.] 는 제외한다.
   const brackets = [...name.matchAll(/\[([^\[\]]+)\]/g)].map((m) => m[1].trim())
-    .filter((b) => !/\bver\b/i.test(b) && !/^(EN|KR)$/.test(b));
-  const edition = isEdition(name, 'en') ? 'en' : isEdition(name, 'kr') ? 'kr' : 'jp';
+    .filter((b) => !/\bver\b/i.test(b) && !/^[A-Z]{2}$/.test(b));
+  const edition = isEdition(name, 'other') ? 'other' : isEdition(name, 'en') ? 'en' : 'jp';
   return { nameKo: pokemonKo ? nameKo : null, pokemonKo, cardNumber: brackets[0] || null, edition };
 }
 
@@ -299,7 +304,7 @@ async function searchCards(q, edition, page, ctx) {
       minPrice: conv((p.price || {}).value),
       ...extra,
     };
-    if (card.edition !== 'kr' && (!edition || card.edition === edition)) cards.push(card);
+    if (card.edition !== 'other' && (!edition || card.edition === edition)) cards.push(card);
   }
   const info = data.pageInfo || {};
   return { query: q, keyword, edition, page, totalPages: info.totalPages || 0, totalItems: info.totalItems || 0, cards, fetchedAt: new Date().toISOString() };
