@@ -47,6 +47,17 @@
   .note { font-size: 13px; }
   #detail { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
     padding: 20px; margin-top: 16px; }
+  #detail { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 24px; align-items: start; }
+  @media (max-width: 720px) { #detail { grid-template-columns: 1fr; } }
+  #detail[hidden] { display: none; }
+  .photo { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; width: 100%; }
+  .photo img { display: block; width: 100%; height: auto; border-radius: 10px; }
+  .photo span { display: block; margin-top: 6px; font-size: 12px; color: var(--text-secondary); }
+  #viewer { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96vh; overflow: visible; }
+  #viewer::backdrop { background: rgba(0, 0, 0, .82); }
+  #viewer img { display: block; max-width: 96vw; max-height: 96vh; object-fit: contain; cursor: zoom-out; }
+  #viewer button { position: fixed; top: 16px; right: 16px; width: 40px; height: 40px; border-radius: 50%;
+    border: 0; background: rgba(255, 255, 255, .92); color: #191919; font-size: 22px; line-height: 1; cursor: pointer; }
   #detail h2 { font-size: 17px; margin: 0 0 4px; }
   #detail a { color: var(--accent); }
   .hero { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; margin: 8px 0 0; }
@@ -74,6 +85,10 @@
   <div class="grid" id="list"></div>
   <button class="more" id="more" type="button" hidden>더 보기</button>
   <section id="detail" hidden></section>
+  <dialog id="viewer" aria-label="카드 이미지 확대">
+    <img alt="">
+    <button type="button" aria-label="닫기">×</button>
+  </dialog>
   <footer>가격은 SNKRDUNK에 표시된 현재 최저 판매가입니다. 실제 체결가가 아닙니다.</footer>
 </main>
 <script src="config.js"></script>
@@ -247,7 +262,14 @@ function paintDetail() {
   refresh.addEventListener('click', () => loadLive(card, true));
   const link = el('a', { href: card.url, target: '_blank', rel: 'noopener', textContent: '스니덩에서 보기' });
 
-  box.replaceChildren(
+  // 큰 카드 이미지. 누르면 이미지만 확대한 오버레이를 띄운다.
+  const photo = el('button', { className: 'photo', type: 'button' },
+    el('img', { src: card.thumbnail || '', alt: title(card) }),
+    el('span', { textContent: '이미지를 누르면 크게 봅니다' }));
+  photo.setAttribute('aria-label', '카드 이미지 크게 보기');
+  photo.addEventListener('click', () => openViewer(card));
+
+  box.replaceChildren(photo, el('div', {},
     el('div', { className: 'note', textContent: card.cardNumber ? `카드 번호 ${card.cardNumber}` : '' }),
     el('h2', { textContent: title(card) }),
     el('div', { className: 'note' }, el('span', { className: 'badge', textContent: EDITIONS[card.edition] }),
@@ -264,7 +286,17 @@ function paintDetail() {
           el('tbody', {}, ...data.conditions.map((c) =>
             el('tr', { className: c.id === gradeFilter ? 'sel' : '' },
               el('td', { textContent: GRADE_NAME[c.id] || c.name }), el('td', { textContent: money(c.price) })))))
-      : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' }));
+      : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' })));
+}
+
+// 이미지 확대 오버레이. × 버튼, 이미지나 바깥 어두운 부분 클릭, Esc 키로 닫는다.
+function openViewer(card) {
+  if (!card.thumbnail) return;
+  const viewer = $('#viewer');
+  const img = viewer.querySelector('img');
+  img.src = card.thumbnail;  // 크기 지정 없이 원본
+  img.alt = title(card);
+  viewer.showModal();
 }
 
 // 등급만 바꿨을 때는 다시 검색하지 않고 주소만 맞춘다.
@@ -286,6 +318,7 @@ async function init() {
   });
   $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); runSearch(); } });
   $('#more').addEventListener('click', () => runSearch(search.page + 1));
+  $('#viewer').addEventListener('click', () => $('#viewer').close());
   paint();
   const searching = $('#q').value.trim() ? runSearch() : null;
 
