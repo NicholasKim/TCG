@@ -8,13 +8,13 @@
   :root {
     color-scheme: light;
     --bg: #f5f5f4; --surface-1: #ffffff; --border: #e3e3e0;
-    --text-primary: #191919; --text-secondary: #666666; --accent: #257de0;
+    --text-primary: #191919; --text-secondary: #666666; --accent: #257de0; --grid: #e9e9e6;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
       --bg: #101010; --surface-1: #191919; --border: #303030;
-      --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
+      --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced; --grid: #2a2a2a;
     }
   }
   * { box-sizing: border-box; }
@@ -72,6 +72,28 @@
   .more { display: block; margin: 16px auto 0; font: inherit; font-size: 13px; color: inherit; cursor: pointer;
     background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 20px; }
   .more[hidden] { display: none; }
+  .group { font-size: 15px; margin: 20px 0 8px; }
+  .group:first-child { margin-top: 0; }
+  .markets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .markets a { font-size: 13px; text-decoration: none; color: var(--text-primary) !important;
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
+  .markets a:hover { border-color: var(--accent); }
+  .chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 20px 0 8px; }
+  .chart-head h3 { margin: 0 !important; }
+  .ranges { display: flex; gap: 6px; }
+  .ranges .chip { padding: 3px 12px; font-size: 12px; }
+  .chart-wrap { position: relative; }
+  .chart-wrap svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart-wrap svg text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); white-space: nowrap; display: none; }
+  .tip b { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .tip span { color: var(--text-secondary); }
+  details { margin-top: 8px; font-size: 13px; }
+  details summary { cursor: pointer; color: var(--text-secondary); }
+  .scroll { max-height: 240px; overflow: auto; margin-top: 8px; }
+  table.wide { max-width: none; }
+  table.wide td:nth-child(2), table.wide th:nth-child(2) { text-align: left; }
   footer { color: var(--text-secondary); font-size: 12px; margin-top: 24px; }
 </style>
 </head>
@@ -82,14 +104,14 @@
   <input type="search" id="q" placeholder="카드 번호나 이름으로 검색 (예: SV4a 349, 리자몽 ex, pikachu)" aria-label="카드 검색" autofocus>
   <div class="filters" id="editions" role="group" aria-label="판본"></div>
   <div class="filters" id="grades" role="group" aria-label="등급"></div>
-  <div class="grid" id="list"></div>
+  <div id="list"></div>
   <button class="more" id="more" type="button" hidden>더 보기</button>
   <section id="detail" hidden></section>
   <dialog id="viewer" aria-label="카드 이미지 확대">
     <img alt="">
     <button type="button" aria-label="닫기">×</button>
   </dialog>
-  <footer>가격은 SNKRDUNK에 표시된 현재 최저 판매가입니다. 실제 체결가가 아닙니다.</footer>
+  <footer>큰 숫자와 등급별 최저가는 SNKRDUNK의 현재 최저 판매가이고, 추이 그래프와 거래 내역은 SNKRDUNK에서 실제 거래된 가격입니다.</footer>
 </main>
 <script src="config.js"></script>
 <script>
@@ -122,6 +144,30 @@ let cards = [];            // 현재 검색 결과
 let search = { q: '', page: 0, totalPages: 0, totalItems: 0, state: 'idle', error: '' };
 let selected = null, editionFilter = '', gradeFilter = '', searchTimer = null, searchSeq = 0;
 const live = new Map();    // id -> { state: 'loading' | 'ok' | 'error', data, at, error } 등급별 가격
+const trend = new Map();   // "id/등급" -> { state, data, error } 일별 거래가 추이와 최근 거래
+const RANGES = [['1m', '1달', 30], ['3m', '3달', 91], ['1y', '1년', 365], ['all', '전체', Infinity]];
+let rangeFilter = '3m';
+const SVG = (tag, attrs = {}) => {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  return n;
+};
+const day = (t) => new Date(t).toLocaleDateString('ko-KR', { year: 'numeric', month: 'numeric', day: 'numeric' });
+const compact = (v) => new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 }).format(v);
+
+// 선택한 카드의 거래가 추이를 받아온다. 등급을 바꾸면 그 등급의 추이를 따로 받는다.
+async function loadTrend(card) {
+  const key = `${card.id}/${gradeFilter}`;
+  if (trend.has(key)) return;
+  trend.set(key, { state: 'loading' });
+  paint();
+  try {
+    trend.set(key, { state: 'ok', data: await api(`/api/history?id=${encodeURIComponent(card.id)}&grade=${gradeFilter}`) });
+  } catch (e) {
+    trend.set(key, { state: 'error', error: String(e.message || e) });
+  }
+  paint();
+}
 
 async function api(path) {
   const res = await fetch(API + path);
@@ -204,7 +250,11 @@ function paint() {
   chips($('#editions'), '판본', [['', '전체'], ...Object.entries(EDITIONS)], editionFilter,
     (ed) => { editionFilter = ed; runSearch(); });
   chips($('#grades'), '등급', [['', '전체 최저가'], ...GRADES], gradeFilter,
-    (g) => { gradeFilter = g; runSearch.syncUrl(); paint(); loadGrades(); });
+    (g) => {
+      gradeFilter = g; runSearch.syncUrl(); paint(); loadGrades();
+      const open = cards.find((c) => c.id === selected);
+      if (open) loadTrend(open);
+    });
 
   const summary = $('#summary');
   if (search.state === 'idle') summary.textContent = '카드 번호나 이름을 입력하면 스니덩에서 바로 검색합니다.';
@@ -213,7 +263,7 @@ function paint() {
   else summary.textContent = `"${search.q}" 검색 결과 ${search.totalItems.toLocaleString('ko-KR')}건 중 ${cards.length}건 표시 · ${clock(search.fetchedAt)} 조회`;
 
   const list = $('#list');
-  list.replaceChildren(...cards.map((c) => {
+  const tile = (c) => {
     const { price, note } = tilePrice(c);
     const b = el('button', { className: 'card', type: 'button' },
       el('img', { src: c.thumbnail ? c.thumbnail + '?size=m' : '', alt: '', loading: 'lazy' }),
@@ -225,7 +275,13 @@ function paint() {
     b.setAttribute('aria-pressed', String(selected === c.id));
     b.addEventListener('click', () => select(c));
     return b;
-  }));
+  };
+  // 판본을 고르지 않았으면 일본판 / 북미판 / 한글판으로 묶어서 보여준다.
+  const groups = Object.keys(EDITIONS).map((ed) => [ed, cards.filter((c) => c.edition === ed)]).filter(([, g]) => g.length);
+  list.replaceChildren(...groups.flatMap(([ed, g]) => [
+    el('h2', { className: 'group', textContent: `${EDITIONS[ed]} ${g.length}장` }),
+    el('div', { className: 'grid' }, ...g.map(tile)),
+  ]));
   if (search.state === 'ok' && !cards.length) {
     list.append(el('p', { className: 'note', textContent: editionFilter
       ? `${EDITIONS[editionFilter]}에서 찾은 카드가 없습니다. 판본을 "전체"로 바꿔 보세요.`
@@ -243,7 +299,12 @@ function select(card) {
   paint();
   $('#detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   loadLive(card);
+  loadTrend(card);
 }
+
+// 크림은 자동 조회를 막고 있어 검색 화면으로 가는 링크만 만든다.
+const kreamUrl = (card) => 'https://kream.co.kr/search?keyword='
+  + encodeURIComponent([card.pokemonKo, (card.cardNumber || '').replace(/^.*\s/, '')].filter(Boolean).join(' ') || card.name);
 
 function paintDetail() {
   const card = cards.find((c) => c.id === selected);
@@ -260,7 +321,7 @@ function paintDetail() {
     : data ? ((data.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null) : undefined;
   const refresh = el('button', { className: 'refresh', type: 'button', textContent: '새로고침' });
   refresh.addEventListener('click', () => loadLive(card, true));
-  const link = el('a', { href: card.url, target: '_blank', rel: 'noopener', textContent: '스니덩에서 보기' });
+  const market = (href, text) => el('a', { href, target: '_blank', rel: 'noopener', textContent: text });
 
   // 큰 카드 이미지. 누르면 이미지만 확대한 오버레이를 띄운다.
   const photo = el('button', { className: 'photo', type: 'button' },
@@ -273,13 +334,15 @@ function paintDetail() {
     el('div', { className: 'note', textContent: card.cardNumber ? `카드 번호 ${card.cardNumber}` : '' }),
     el('h2', { textContent: title(card) }),
     el('div', { className: 'note' }, el('span', { className: 'badge', textContent: EDITIONS[card.edition] }),
-      `${card.nameKo ? card.name + ' · ' : ''}${data ? `매물 ${data.listingCount}건 · ` : ''}`, link),
+      `${card.nameKo ? card.name : ''}${card.nameKo && data ? ' · ' : ''}${data ? `스니덩 매물 ${data.listingCount}건` : ''}`),
     el('p', { className: 'hero', textContent: price === undefined ? '…' : money(price) }),
     el('div', { className: 'note status' },
       el('span', { textContent: `${gradeFilter ? GRADE_NAME[gradeFilter] : '전체'} 현재 최저 판매가${status ? ' · ' + status : ''}`
         + (data && data.sourceCurrency ? ` · ${data.sourceCurrency} 가격을 환율 ${data.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }),
       refresh),
-    el('h3', { textContent: '등급별 최저가' }),
+    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗'), market(kreamUrl(card), '크림에서 검색 ↗')),
+    ...trendSection(card),
+    el('h3', { textContent: '등급별 최저가 (스니덩)' }),
     data
       ? el('table', {},
           el('thead', {}, el('tr', {}, el('th', { textContent: '등급' }), el('th', { textContent: '최저가' }))),
@@ -287,6 +350,102 @@ function paintDetail() {
             el('tr', { className: c.id === gradeFilter ? 'sel' : '' },
               el('td', { textContent: GRADE_NAME[c.id] || c.name }), el('td', { textContent: money(c.price) })))))
       : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' })));
+}
+
+// 거래가 추이 그래프(기간 선택)와 최근 거래 내역.
+function trendSection(card) {
+  const t = trend.get(`${card.id}/${gradeFilter}`);
+  const gradeText = gradeFilter ? GRADE_NAME[gradeFilter] : '전체 등급';
+  const ranges = el('div', { className: 'ranges', role: 'group' }, ...RANGES.map(([key, label]) => {
+    const b = el('button', { className: 'chip', type: 'button', textContent: label });
+    b.setAttribute('aria-pressed', String(rangeFilter === key));
+    b.addEventListener('click', () => { rangeFilter = key; paint(); });
+    return b;
+  }));
+  ranges.setAttribute('aria-label', '기간');
+  const head = el('div', { className: 'chart-head' }, el('h3', { textContent: `스니덩 거래가 추이 · ${gradeText}` }), ranges);
+  if (!t || t.state === 'loading') return [head, el('p', { className: 'note', textContent: '거래 내역을 불러오는 중…' })];
+  if (t.state === 'error') return [head, el('p', { className: 'note', textContent: `거래 내역을 받아오지 못했습니다: ${t.error}` })];
+
+  const days = RANGES.find((r) => r[0] === rangeFilter)[2];
+  const since = Date.now() - days * 86400000;
+  const series = t.data.points.filter(([time]) => time >= since).map(([time, v]) => ({ t: time, v }));
+  const fx = t.data.sourceCurrency
+    ? el('p', { className: 'note', textContent: `일별 거래가입니다. 엔화 거래가를 현재 환율(1엔 = ${t.data.fxRate.toFixed(2)}원)로 환산했습니다.` })
+    : '';
+  const trades = t.data.trades.length
+    ? el('table', { className: 'wide' },
+        el('thead', {}, el('tr', {}, el('th', { textContent: '거래 시각' }), el('th', { textContent: '등급' }), el('th', { textContent: '거래가' }))),
+        el('tbody', {}, ...t.data.trades.map((x) =>
+          el('tr', {}, el('td', { textContent: x.date }), el('td', { textContent: x.grade }), el('td', { textContent: money(x.price) })))))
+    : el('p', { className: 'note', textContent: '최근 거래가 없습니다.' });
+  return [head, ...lineChart(series), fx,
+    el('h3', { textContent: '최근 거래 내역 (스니덩 · 전체 등급)' }), el('div', { className: 'scroll' }, trades)];
+}
+
+// 한 줄짜리 선 그래프. 마우스를 올리면 가장 가까운 날의 값이 보인다.
+function lineChart(series) {
+  if (series.length < 2) {
+    return [el('p', { className: 'note', textContent: series.length
+      ? `이 기간의 거래 기록이 1건뿐입니다 (${day(series[0].t)} ${money(series[0].v)}).`
+      : '이 기간에는 거래 기록이 없습니다. 기간을 넓혀 보세요.' })];
+  }
+  const W = 640, H = 240, m = { l: 52, r: 16, t: 12, b: 26 };
+  const t0 = series[0].t, t1 = series[series.length - 1].t;
+  let lo = Math.min(...series.map((d) => d.v)), hi = Math.max(...series.map((d) => d.v));
+  const pad = (hi - lo) * 0.1 || hi * 0.05 || 1;
+  lo = Math.max(0, lo - pad); hi += pad;
+  const x = (t) => m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r);
+  const y = (v) => H - m.b - (v - lo) / (hi - lo) * (H - m.t - m.b);
+
+  const svg = SVG('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '거래가 추이 선 그래프' });
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4;
+    svg.append(SVG('line', { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: 'var(--grid)', 'stroke-width': 1 }));
+    const label = SVG('text', { x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end' });
+    label.textContent = compact(v);
+    svg.append(label);
+  }
+  [[t0, 'start'], [t1, 'end']].forEach(([t, anchor]) => {
+    const label = SVG('text', { x: x(t), y: H - 6, 'text-anchor': anchor });
+    label.textContent = day(t);
+    svg.append(label);
+  });
+  svg.append(SVG('path', {
+    d: series.map((d, i) => `${i ? 'L' : 'M'}${x(d.t).toFixed(1)},${y(d.v).toFixed(1)}`).join(''),
+    fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  const hair = SVG('line', { y1: m.t, y2: H - m.b, stroke: 'var(--text-secondary)', 'stroke-width': 1, visibility: 'hidden' });
+  const dot = SVG('circle', { r: 4, fill: 'var(--accent)', stroke: 'var(--surface-1)', 'stroke-width': 2, visibility: 'hidden' });
+  svg.append(hair, dot);
+
+  const tipValue = el('b'), tipTime = el('span');
+  const tip = el('div', { className: 'tip' }, tipValue, tipTime);
+  const wrap = el('div', { className: 'chart-wrap' }, svg, tip);
+  svg.addEventListener('pointermove', (e) => {
+    const r = svg.getBoundingClientRect();
+    const at = t0 + ((e.clientX - r.left) / r.width * W - m.l) / (W - m.l - m.r) * (t1 - t0);
+    const d = series.reduce((a, b) => Math.abs(b.t - at) < Math.abs(a.t - at) ? b : a);
+    const px = x(d.t), py = y(d.v), scale = r.width / W;
+    hair.setAttribute('x1', px); hair.setAttribute('x2', px); hair.setAttribute('visibility', 'visible');
+    dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('visibility', 'visible');
+    tipValue.textContent = money(d.v);
+    tipTime.textContent = day(d.t);
+    tip.style.display = 'block';
+    const left = px * scale + 12;
+    tip.style.left = (left + tip.offsetWidth > r.width ? px * scale - tip.offsetWidth - 12 : left) + 'px';
+    tip.style.top = Math.max(0, py * scale - 44) + 'px';
+  });
+  svg.addEventListener('pointerleave', () => {
+    tip.style.display = 'none'; hair.setAttribute('visibility', 'hidden'); dot.setAttribute('visibility', 'hidden');
+  });
+
+  const rows = series.slice().reverse().map((d) =>
+    el('tr', {}, el('td', { textContent: day(d.t) }), el('td', { textContent: money(d.v) })));
+  const table = el('details', {}, el('summary', { textContent: `표로 보기 (${series.length}일)` }),
+    el('div', { className: 'scroll' }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', { textContent: '날짜' }), el('th', { textContent: '거래가' }))),
+      el('tbody', {}, ...rows))));
+  return [wrap, table];
 }
 
 // 이미지 확대 오버레이. × 버튼, 이미지나 바깥 어두운 부분 클릭, Esc 키로 닫는다.

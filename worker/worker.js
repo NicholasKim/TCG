@@ -3,8 +3,10 @@
 //   GET /                              -> 시세 페이지 (wrangler.toml 의 [assets] 가 docs/ 를 그대로 서빙)
 //   GET /api/search?q=리자몽&edition=jp  -> 스니덩에서 포켓몬 싱글 카드를 검색 (edition: jp | en | kr, 생략 가능)
 //   GET /api/price?id=91103            -> 카드 한 장의 등급별 현재 최저 판매가
+//   GET /api/history?id=91103&grade=psa_10 -> 일별 거래가 추이와 최근 거래 내역 (grade 생략 시 전체 등급)
 //
-// 스니덩 사이트가 쓰는 검색 주소(/en/v2/search)와 공개 상품 페이지(/en/trading-cards/{id})만 읽는다.
+// 스니덩 사이트가 쓰는 검색 주소(/en/v2/search), 공개 상품 페이지(/en/trading-cards/{id}),
+// 일본 사이트의 거래 차트·내역(/v1/apparels/{id}/sales-chart, sales-history)만 읽는다.
 // robots.txt 가 금지하는 /en/v1/* 는 쓰지 않는다. 고정된 주소로만 요청하므로 범용 프록시로 쓸 수 없다.
 // 가격은 항상 원화로 돌려준다. 스니덩이 다른 통화로 응답하면 환율로 환산한다.
 import POKEMON_KO from './pokemon_ko.js';
@@ -18,7 +20,15 @@ const FX_URL = 'https://open.er-api.com/v6/latest/';
 const USER_AGENT = 'Mozilla/5.0 (compatible; tcg-price-tracker/1.0)';
 const PRICE_TTL = 60;    // 같은 카드는 60초 동안 스니덩에 다시 요청하지 않는다
 const SEARCH_TTL = 120;  // 같은 검색은 2분 동안 다시 요청하지 않는다
+const HISTORY_TTL = 60 * 60;  // 거래 추이는 일 단위 자료라 1시간 동안 다시 요청하지 않는다
 const FX_TTL = 6 * 60 * 60;
+// 등급 -> 스니덩 거래 차트의 등급 번호(salesChartOptionId)
+const GRADE_OPTION = {
+  like_new: 18, minor_scratches: 19, moderate_scratches: 20, significant_damage: 21,
+  psa_10: 22, psa_9: 23, psa_8_below: 24,
+  bgs_10_black: 25, bgs_10_gold: 26, bgs_9_5: 27, bgs_9_below: 28,
+  ars_10_plus: 29, ars_10: 30, ars_9: 31, ars_8_below: 32, other_grading_company: 33,
+};
 const PER_PAGE = 40;
 const SSR_RE = /<script id="__product-detail__SSR_DATA__"[^>]*>([\s\S]*?)<\/script>/;
 
@@ -69,8 +79,15 @@ export default {
         const page = Math.min(Math.max(parseInt(param('page'), 10) || 1, 1), 50);
         if (!q) return json({ error: '검색어(q)가 필요합니다' }, 400);
         const key = `search/${edition}/${page}/${encodeURIComponent(q.toLowerCase())}`;
-        const result = await cached(key, SEARCH_TTL, ctx, () => searchCards(q, edition, page, ctx));
+        const result = await cached(key, SEARCH_TTL, ctx, () => searchAll(q, edition, page, ctx));
         return json(result, 200, { 'Cache-Control': `public, max-age=${SEARCH_TTL}` });
+      }
+      if (url.pathname === '/api/history') {
+        const id = param('id');
+        if (!/^\d{1,10}$/.test(id)) return json({ error: 'id 는 숫자여야 합니다' }, 400);
+        const grade = GRADE_OPTION[param('grade')] ? param('grade') : '';
+        const result = await cached(`history/${id}/${grade}`, HISTORY_TTL, ctx, () => fetchHistory(id, grade, ctx));
+        return json(result, 200, { 'Cache-Control': `public, max-age=${HISTORY_TTL}` });
       }
       return json({ error: '없는 주소입니다' }, 404);
     } catch (e) {
@@ -101,13 +118,13 @@ async function snkrdunk(path) {
 
 // 카드 이름에서 한글 이름, 카드 번호, 판본을 뽑는다.
 function describe(name) {
-  let replaced = false;
-  const nameKo = name.replace(EN_NAME_RE, (m) => { replaced = true; return EN_TO_KO.get(m.toLowerCase()); });
+  let pokemonKo = null;  // 이름에 처음 나오는 포켓몬의 한글 이름
+  const nameKo = name.replace(EN_NAME_RE, (m) => { const ko = EN_TO_KO.get(m.toLowerCase()); pokemonKo = pokemonKo || ko; return ko; });
   // 세트 코드와 카드 번호가 든 [ ] 를 고른다. 판본 표기 [English Ver.] 는 제외한다.
   const brackets = [...name.matchAll(/\[([^\[\]]+)\]/g)].map((m) => m[1].trim())
     .filter((b) => !/\bver\b/i.test(b) && !/^(EN|KR)$/.test(b));
   const edition = isEdition(name, 'en') ? 'en' : isEdition(name, 'kr') ? 'kr' : 'jp';
-  return { nameKo: replaced ? nameKo : null, cardNumber: brackets[0] || null, edition };
+  return { nameKo: pokemonKo ? nameKo : null, pokemonKo, cardNumber: brackets[0] || null, edition };
 }
 
 // 주어진 통화의 가격을 원화로 바꾸는 함수(conv)와, 환산했을 때 응답에 덧붙일 정보(extra)를 돌려준다.
@@ -121,6 +138,39 @@ async function krwConverter(currency, ctx) {
     return value;
   });
   return { conv: (v) => (v == null ? null : Math.round(v * rate)), extra: { sourceCurrency: currency, fxRate: rate } };
+}
+
+// 판본을 고르지 않은 첫 페이지는 북미판 검색도 함께 돌려 판본별로 나란히 보여줄 수 있게 한다.
+// (스니덩은 검색어에 "EN" 이 있어야 북미판을 잘 찾아 준다.)
+async function searchAll(q, edition, page, ctx) {
+  if (edition || page > 1) return searchCards(q, edition, page, ctx);
+  const [main, en] = await Promise.all([
+    searchCards(q, '', 1, ctx),
+    searchCards(q, 'en', 1, ctx).catch(() => ({ cards: [] })),
+  ]);
+  const seen = new Set(main.cards.map((c) => c.id));
+  return { ...main, cards: main.cards.concat(en.cards.filter((c) => !seen.has(c.id))) };
+}
+
+// 일본 사이트의 날짜 표기("3時間前", "2026/12/07")를 한글로 바꾼다.
+const koDate = (text) => String(text || '')
+  .replace(/(\d+)分前/, '$1분 전').replace(/(\d+)時間前/, '$1시간 전').replace(/(\d+)日前/, '$1일 전');
+
+// 일별 거래가 추이(전체 기간)와 최근 거래 내역. 원본은 엔화라 현재 환율로 원화 환산한다.
+async function fetchHistory(id, grade, ctx) {
+  const option = grade ? `&salesChartOptionId=${GRADE_OPTION[grade]}` : '';
+  const [chart, sales] = await Promise.all([
+    snkrdunk(`/v1/apparels/${id}/sales-chart/used?range=all${option}`).then((r) => r.json()),
+    snkrdunk(`/v1/apparels/${id}/sales-history?size_id=0&page=1&per_page=30`).then((r) => r.json()),
+  ]);
+  const { conv, extra } = await krwConverter('JPY', ctx);
+  return {
+    id, grade,
+    points: (chart.points || []).filter((p) => p[1] != null).map(([t, v]) => [t, conv(v)]),
+    trades: (sales.history || []).map((h) => ({ price: conv(h.price), date: koDate(h.date), grade: h.condition || '' })),
+    ...extra,
+    fetchedAt: new Date().toISOString(),
+  };
 }
 
 async function searchCards(q, edition, page, ctx) {
