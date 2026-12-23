@@ -58,26 +58,39 @@
   th, td { padding: 6px 4px; border-bottom: 1px solid var(--border); text-align: left; }
   td:last-child, th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
   th { color: var(--text-secondary); font-weight: 500; }
+  .more { display: block; margin: 16px auto 0; font: inherit; font-size: 13px; color: inherit; cursor: pointer;
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 20px; }
+  .more[hidden] { display: none; }
   footer { color: var(--text-secondary); font-size: 12px; margin-top: 24px; }
 </style>
 </head>
 <body>
 <main>
   <h1>포켓몬 카드 스니덩 시세</h1>
-  <p class="sub" id="summary">불러오는 중…</p>
-  <input type="search" id="q" placeholder="카드 번호나 이름으로 검색 (예: S-P 104, sv4a 349, 리자몽)" aria-label="카드 검색">
+  <p class="sub" id="summary">카드 번호나 이름을 입력하면 스니덩에서 바로 검색합니다.</p>
+  <input type="search" id="q" placeholder="카드 번호나 이름으로 검색 (예: SV4a 349, 리자몽 ex, pikachu)" aria-label="카드 검색" autofocus>
   <div class="filters" id="editions" role="group" aria-label="판본"></div>
   <div class="filters" id="grades" role="group" aria-label="등급"></div>
   <div class="grid" id="list"></div>
+  <button class="more" id="more" type="button" hidden>더 보기</button>
   <section id="detail" hidden></section>
-  <footer>가격은 SNKRDUNK 상품 페이지에 표시된 현재 최저 판매가입니다. 실제 체결가가 아닙니다.</footer>
+  <footer>가격은 SNKRDUNK에 표시된 현재 최저 판매가입니다. 실제 체결가가 아닙니다.</footer>
 </main>
 <script src="config.js"></script>
 <script>
-const WORKER_URL = ((window.TCG_CONFIG || {}).workerUrl || '').replace(/\/+$/, '');
-const LIVE_TTL = 60 * 1000;   // 같은 카드는 60초 안에 다시 조회하지 않는다
-const LIVE_BATCH = 12;        // 검색 결과 중 실시간으로 조회할 최대 카드 수
+// API 주소. 비어 있으면 이 페이지와 같은 주소(Cloudflare Worker)의 /api 를 쓴다.
+const API = ((window.TCG_CONFIG || {}).workerUrl || '').replace(/\/+$/, '');
+const LIVE_TTL = 60 * 1000;   // 같은 카드의 등급별 가격은 60초 안에 다시 조회하지 않는다
+const LIVE_BATCH = 12;        // 등급을 골랐을 때 등급별 가격을 자동으로 조회할 카드 수
 const EDITIONS = { jp: '일본판', en: '북미판', kr: '한글판' };
+const GRADES = [
+  ['like_new', 'A'], ['minor_scratches', 'B'], ['moderate_scratches', 'C'], ['significant_damage', 'D'],
+  ['psa_10', 'PSA 10'], ['psa_9', 'PSA 9'], ['psa_8_below', 'PSA 8 이하'],
+  ['bgs_10_black', 'BGS 10 BL'], ['bgs_10_gold', 'BGS 10 GL'], ['bgs_9_5', 'BGS 9.5'], ['bgs_9_below', 'BGS 9 이하'],
+  ['ars_10_plus', 'ARS 10(+)'], ['ars_10', 'ARS 10'], ['ars_9', 'ARS 9'], ['ars_8_below', 'ARS 8 이하'],
+  ['other_grading_company', '기타 등급'],
+];
+const GRADE_NAME = Object.fromEntries(GRADES);
 
 const $ = (s) => document.querySelector(s);
 const el = (tag, props = {}, ...kids) => {
@@ -85,58 +98,58 @@ const el = (tag, props = {}, ...kids) => {
   n.append(...kids);
   return n;
 };
-const money = (v, cur) => v == null ? '매물 없음'
-  : new Intl.NumberFormat('ko-KR', { style: 'currency', currency: cur || 'KRW', maximumFractionDigits: (cur || 'KRW') === 'KRW' ? 0 : 2 }).format(v);
-const dt = (iso) => new Date(iso).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const money = (v) => v == null ? '매물 없음'
+  : new Intl.NumberFormat('ko-KR', { style: 'currency', currency: 'KRW', maximumFractionDigits: 0 }).format(v);
 const clock = (iso) => new Date(iso).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const title = (c) => c.nameKo || c.name;
-const edition = (c) => EDITIONS[c.edition] ? c.edition : 'jp';
-const condName = (n) => n.replace(' or under', ' 이하').replace('Other Graded', '기타 등급');
-const norm = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');  // 띄어쓰기·기호 무시: "s-p 104" = "sp104"
 
-let cards = [], grades = [], selected = null, editionFilter = '', gradeFilter = '', searchTimer = null;
+let cards = [];            // 현재 검색 결과
+let search = { q: '', page: 0, totalPages: 0, totalItems: 0, state: 'idle', error: '' };
+let selected = null, editionFilter = '', gradeFilter = '', searchTimer = null, searchSeq = 0;
+const live = new Map();    // id -> { state: 'loading' | 'ok' | 'error', data, at, error } 등급별 가격
 
-// 선택한 등급의 최저가. 등급을 고르지 않았으면 카드 전체 최저가.
-const priceOf = (src) => gradeFilter
-  ? ((src.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null)
-  : src.minPrice;
-const gradeLabel = () => gradeFilter ? condName((grades.find((g) => g.id === gradeFilter) || {}).name || gradeFilter) : '';
-
-function chips(box, label, options, current, onPick) {
-  box.replaceChildren(el('span', { className: 'label', textContent: label }), ...options.map(([value, text]) => {
-    const b = el('button', { className: 'chip', type: 'button', textContent: text });
-    b.setAttribute('aria-pressed', String(current === value));
-    b.addEventListener('click', () => onPick(value));
-    return b;
-  }));
-}
-const live = new Map();  // id -> { state: 'loading' | 'ok' | 'error', data, at, error }
-
-// 화면에 쓸 가격: 실시간 값이 있으면 그 값, 없으면 목록을 만들 때 저장한 값.
-function view(card) {
-  const l = live.get(card.id);
-  const src = l && l.data ? l.data : card;
-  let status;
-  if (l && l.state === 'ok') status = `실시간 · ${clock(l.data.fetchedAt)} 조회`;
-  else if (l && l.state === 'loading') status = '실시간 조회 중…';
-  else if (l && l.state === 'error') status = `실시간 조회 실패 · ${dt(src.fetchedAt)} 값`;
-  else status = `${dt(card.fetchedAt)} 저장값`;
-  return { src, status };
+async function api(path) {
+  const res = await fetch(API + path);
+  const data = await res.json();
+  if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
 }
 
-// 실시간 가격을 받아온다. 60초 안에 받은 값이 있으면 다시 요청하지 않는다.
+// 스니덩에서 검색한다. page 가 1 이면 새 검색, 그보다 크면 결과를 이어 붙인다.
+async function runSearch(page = 1) {
+  const q = $('#q').value.trim();
+  const seq = ++searchSeq;
+  const params = new URLSearchParams({ q });
+  if (editionFilter) params.set('edition', editionFilter);
+  if (gradeFilter) params.set('grade', gradeFilter);
+  history.replaceState(null, '', q ? `?${params}${location.hash}` : location.pathname + location.hash);
+  if (!q) { cards = []; search = { q, page: 0, totalPages: 0, totalItems: 0, state: 'idle', error: '' }; paint(); return; }
+  if (page === 1) cards = [];
+  search = { ...search, q, state: 'loading', error: '' };
+  paint();
+  try {
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}&edition=${editionFilter}&page=${page}`);
+    if (seq !== searchSeq) return;  // 그 사이 새 검색이 시작됨
+    const known = new Set(cards.map((c) => c.id));
+    cards = cards.concat(data.cards.filter((c) => !known.has(c.id)));
+    search = { q, page: data.page, totalPages: data.totalPages, totalItems: data.totalItems, state: 'ok', error: '', fetchedAt: data.fetchedAt };
+  } catch (e) {
+    if (seq !== searchSeq) return;
+    search = { ...search, state: 'error', error: String(e.message || e) };
+  }
+  paint();
+  loadGrades();
+}
+
+// 카드 한 장의 등급별 가격을 받아온다.
 async function loadLive(card, force = false) {
-  if (!WORKER_URL) return;
   const cur = live.get(card.id);
   if (cur && cur.state === 'loading') return cur.promise;
   if (!force && cur && cur.state === 'ok' && Date.now() - cur.at < LIVE_TTL) return;
   const previous = cur && cur.data;
   const promise = (async () => {
     try {
-      const res = await fetch(`${WORKER_URL}/api/price?id=${encodeURIComponent(card.id)}`);
-      const data = await res.json();
-      if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
-      live.set(card.id, { state: 'ok', data, at: Date.now() });
+      live.set(card.id, { state: 'ok', data: await api(`/api/price?id=${encodeURIComponent(card.id)}`), at: Date.now() });
     } catch (e) {
       live.set(card.id, { state: 'error', data: previous, error: String(e.message || e) });
     }
@@ -147,108 +160,145 @@ async function loadLive(card, force = false) {
   return promise;
 }
 
-async function init() {
-  try {
-    cards = (await (await fetch('data/cards.json', { cache: 'no-cache' })).json()).cards;
-  } catch (e) {
-    $('#summary').textContent = '카드 목록을 불러오지 못했습니다.';
-    return;
-  }
-  $('#summary').textContent = `등록 카드 ${cards.length}장 · ` + (WORKER_URL
-    ? '검색하거나 카드를 열 때 스니덩에서 현재 가격을 받아옵니다.'
-    : '실시간 조회가 설정되지 않아 저장된 가격을 보여줍니다.');
-  // 등급 목록: 카드들이 가진 상태(A~D, PSA, BGS, ARS …)를 스니덩 순서대로 모은다.
-  for (const c of cards) for (const g of c.conditions) if (!grades.some((x) => x.id === g.id)) grades.push({ id: g.id, name: g.name });
-  const params = new URLSearchParams(location.search);
-  $('#q').value = params.get('q') || '';
-  if (EDITIONS[params.get('edition')]) editionFilter = params.get('edition');
-  if (grades.some((g) => g.id === params.get('grade'))) gradeFilter = params.get('grade');
-  $('#q').addEventListener('input', () => {
-    paint();
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(refreshShown, 400);  // 입력이 멈춘 뒤에만 조회
-  });
-  paint();
-  refreshShown();
-  const fromHash = cards.find((c) => c.id === location.hash.slice(1));
-  if (fromHash) select(fromHash);
+// 등급을 골랐을 때만 목록 상위 카드의 등급별 가격이 필요하다.
+function loadGrades() {
+  if (gradeFilter) cards.slice(0, LIVE_BATCH).forEach((c) => loadLive(c));
 }
 
-function shownCards() {
-  const words = $('#q').value.split(/\s+/).map(norm).filter(Boolean);
-  return cards.filter((c) => {
-    if (editionFilter && edition(c) !== editionFilter) return false;
-    const hay = norm(`${c.cardNumber || ''} ${c.nameKo || ''} ${c.name} ${EDITIONS[edition(c)]} ${c.productNumber || ''} ${c.id}`);
-    return words.every((w) => hay.includes(w));
-  });
+// 목록에 표시할 가격과 설명. 등급을 고르지 않았으면 검색 결과의 전체 최저가를 쓴다.
+function tilePrice(card) {
+  if (!gradeFilter) return { price: money(card.minPrice), note: '전체 최저가' };
+  const l = live.get(card.id);
+  const note = `${GRADE_NAME[gradeFilter]} 최저가`;
+  if (l && l.data) return { price: money((l.data.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null), note };
+  if (l && l.state === 'error') return { price: '조회 실패', note };
+  if (l && l.state === 'loading') return { price: '조회 중…', note };
+  return { price: '—', note: '카드를 열면 조회합니다' };
 }
 
-function refreshShown() {
-  shownCards().slice(0, LIVE_BATCH).forEach((c) => loadLive(c));
+function chips(box, label, options, current, onPick) {
+  box.replaceChildren(el('span', { className: 'label', textContent: label }), ...options.map(([value, text]) => {
+    const b = el('button', { className: 'chip', type: 'button', textContent: text });
+    b.setAttribute('aria-pressed', String(current === value));
+    b.addEventListener('click', () => onPick(value));
+    return b;
+  }));
 }
 
 function paint() {
-  const count = (ed) => cards.filter((c) => !ed || edition(c) === ed).length;
-  chips($('#editions'), '판본', [['', '전체'], ...Object.entries(EDITIONS)].map(([ed, label]) => [ed, `${label} ${count(ed)}`]),
-    editionFilter, (ed) => { editionFilter = ed; paint(); refreshShown(); });
-  chips($('#grades'), '등급', [['', '전체 최저가'], ...grades.map((g) => [g.id, condName(g.name)])],
-    gradeFilter, (g) => { gradeFilter = g; paint(); });
+  chips($('#editions'), '판본', [['', '전체'], ...Object.entries(EDITIONS)], editionFilter,
+    (ed) => { editionFilter = ed; runSearch(); });
+  chips($('#grades'), '등급', [['', '전체 최저가'], ...GRADES], gradeFilter,
+    (g) => { gradeFilter = g; runSearch.syncUrl(); paint(); loadGrades(); });
 
-  const shown = shownCards();
+  const summary = $('#summary');
+  if (search.state === 'idle') summary.textContent = '카드 번호나 이름을 입력하면 스니덩에서 바로 검색합니다.';
+  else if (search.state === 'loading') summary.textContent = `"${search.q}" 검색 중…`;
+  else if (search.state === 'error') summary.textContent = `검색 실패: ${search.error}`;
+  else summary.textContent = `"${search.q}" 검색 결과 ${search.totalItems.toLocaleString('ko-KR')}건 중 ${cards.length}건 표시 · ${clock(search.fetchedAt)} 조회`;
+
   const list = $('#list');
-  list.replaceChildren(...shown.map((c) => {
-    const { src, status } = view(c);
+  list.replaceChildren(...cards.map((c) => {
+    const { price, note } = tilePrice(c);
     const b = el('button', { className: 'card', type: 'button' },
       el('img', { src: c.thumbnail ? c.thumbnail + '?size=m' : '', alt: '', loading: 'lazy' }),
       el('div', {},
         el('div', { className: 'meta', textContent: c.cardNumber || '' }),
         el('div', { className: 'name', textContent: title(c) }),
-        el('div', { className: 'price', textContent: money(priceOf(src), src.currency) }),
-        el('div', { className: 'meta' }, el('span', { className: 'badge', textContent: EDITIONS[edition(c)] }),
-          gradeFilter ? `${gradeLabel()} 최저가` : `매물 ${src.listingCount}건`),
-        el('div', { className: 'meta', textContent: status })));
+        el('div', { className: 'price', textContent: price }),
+        el('div', { className: 'meta' }, el('span', { className: 'badge', textContent: EDITIONS[c.edition] }), note)));
     b.setAttribute('aria-pressed', String(selected === c.id));
     b.addEventListener('click', () => select(c));
     return b;
   }));
-  if (!shown.length) list.append(el('p', { className: 'note', textContent: '검색 결과가 없습니다. 등록된 카드 안에서만 검색됩니다.' }));
+  if (search.state === 'ok' && !cards.length) {
+    list.append(el('p', { className: 'note', textContent: editionFilter
+      ? `${EDITIONS[editionFilter]}에서 찾은 카드가 없습니다. 판본을 "전체"로 바꿔 보세요.`
+      : '찾은 카드가 없습니다. 카드 번호(예: SV4a 349)나 영어·한글 포켓몬 이름으로 검색해 보세요.' }));
+  }
+  $('#more').hidden = !(search.state === 'ok' && search.page < search.totalPages);
 
-  const card = cards.find((c) => c.id === selected);
-  if (card) paintDetail(card);
+  if (selected) paintDetail();
 }
 
 function select(card) {
   selected = card.id;
+  if (!cards.some((c) => c.id === card.id)) cards = [card, ...cards];
   history.replaceState(null, '', location.pathname + location.search + '#' + card.id);
   paint();
   $('#detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   loadLive(card);
 }
 
-function paintDetail(card) {
-  const { src, status } = view(card);
+function paintDetail() {
+  const card = cards.find((c) => c.id === selected);
+  if (!card) return;
+  const l = live.get(card.id);
+  const data = l && l.data;
   const box = $('#detail');
   box.hidden = false;
+
+  const status = l && l.state === 'loading' ? '등급별 가격 조회 중…'
+    : l && l.state === 'error' ? `조회 실패: ${l.error}`
+    : data ? `${clock(data.fetchedAt)} 조회` : '';
+  const price = !gradeFilter ? (data ? data.minPrice : card.minPrice)
+    : data ? ((data.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null) : undefined;
+  const refresh = el('button', { className: 'refresh', type: 'button', textContent: '새로고침' });
+  refresh.addEventListener('click', () => loadLive(card, true));
   const link = el('a', { href: card.url, target: '_blank', rel: 'noopener', textContent: '스니덩에서 보기' });
-  const statusRow = el('div', { className: 'note status' }, el('span', { textContent: `${gradeFilter ? gradeLabel() + ' ' : ''}현재 최저 판매가 · ${status}`
-    + (src.sourceCurrency ? ` · ${src.sourceCurrency} 가격을 환율 ${src.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }));
-  if (WORKER_URL) {
-    const refresh = el('button', { className: 'refresh', type: 'button', textContent: '새로고침' });
-    refresh.addEventListener('click', () => loadLive(card, true));
-    statusRow.append(refresh);
-  }
+
   box.replaceChildren(
-    el('div', { className: 'note', textContent: [card.cardNumber && `카드 번호 ${card.cardNumber}`, card.productNumber && `스니덩 상품 코드 ${card.productNumber}`].filter(Boolean).join(' · ') }),
+    el('div', { className: 'note', textContent: card.cardNumber ? `카드 번호 ${card.cardNumber}` : '' }),
     el('h2', { textContent: title(card) }),
-    el('div', { className: 'note' }, el('span', { className: 'badge', textContent: EDITIONS[edition(card)] }),
-      `${card.nameKo ? card.name + ' · ' : ''}매물 ${src.listingCount}건 · `, link),
-    el('p', { className: 'hero', textContent: money(priceOf(src), src.currency) }),
-    statusRow,
-    el('h3', { textContent: '상태별 최저가' }),
-    el('table', {},
-      el('thead', {}, el('tr', {}, el('th', { textContent: '상태' }), el('th', { textContent: '최저가' }))),
-      el('tbody', {}, ...src.conditions.map((c) =>
-        el('tr', { className: c.id === gradeFilter ? 'sel' : '' }, el('td', { textContent: condName(c.name) }), el('td', { textContent: money(c.price, src.currency) }))))));
+    el('div', { className: 'note' }, el('span', { className: 'badge', textContent: EDITIONS[card.edition] }),
+      `${card.nameKo ? card.name + ' · ' : ''}${data ? `매물 ${data.listingCount}건 · ` : ''}`, link),
+    el('p', { className: 'hero', textContent: price === undefined ? '…' : money(price) }),
+    el('div', { className: 'note status' },
+      el('span', { textContent: `${gradeFilter ? GRADE_NAME[gradeFilter] : '전체'} 현재 최저 판매가${status ? ' · ' + status : ''}`
+        + (data && data.sourceCurrency ? ` · ${data.sourceCurrency} 가격을 환율 ${data.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }),
+      refresh),
+    el('h3', { textContent: '등급별 최저가' }),
+    data
+      ? el('table', {},
+          el('thead', {}, el('tr', {}, el('th', { textContent: '등급' }), el('th', { textContent: '최저가' }))),
+          el('tbody', {}, ...data.conditions.map((c) =>
+            el('tr', { className: c.id === gradeFilter ? 'sel' : '' },
+              el('td', { textContent: GRADE_NAME[c.id] || c.name }), el('td', { textContent: money(c.price) })))))
+      : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' }));
+}
+
+// 등급만 바꿨을 때는 다시 검색하지 않고 주소만 맞춘다.
+runSearch.syncUrl = () => {
+  const params = new URLSearchParams(location.search);
+  if (gradeFilter) params.set('grade', gradeFilter); else params.delete('grade');
+  const qs = params.toString();
+  history.replaceState(null, '', (qs ? `?${qs}` : location.pathname) + location.hash);
+};
+
+async function init() {
+  const params = new URLSearchParams(location.search);
+  $('#q').value = params.get('q') || '';
+  if (EDITIONS[params.get('edition')]) editionFilter = params.get('edition');
+  if (GRADE_NAME[params.get('grade')]) gradeFilter = params.get('grade');
+  $('#q').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => runSearch(), 500);  // 입력이 멈춘 뒤에만 검색
+  });
+  $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); runSearch(); } });
+  $('#more').addEventListener('click', () => runSearch(search.page + 1));
+  paint();
+  const searching = $('#q').value.trim() ? runSearch() : null;
+
+  // 주소 끝의 #카드ID 로 열면 그 카드를 바로 보여준다.
+  const id = location.hash.slice(1);
+  if (/^\d+$/.test(id)) {
+    try {
+      const card = await api(`/api/price?id=${id}`);
+      live.set(id, { state: 'ok', data: card, at: Date.now() });
+      await searching;
+      select(card);
+    } catch (e) { /* 없는 카드면 무시 */ }
+  }
 }
 
 init();
