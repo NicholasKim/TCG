@@ -1,0 +1,6 @@
+# 시세를 추적할 스니덩(SNKRDUNK) 카드 목록
+# 한 줄에 하나씩, 상품 페이지 URL 또는 숫자 ID를 적습니다.
+# '#' 뒤는 메모입니다. 줄을 지우면 추적을 멈춥니다(쌓인 기록 파일은 남습니다).
+
+https://snkrdunk.com/en/trading-cards/91103   # Charizard VMAX HR PROMO [S-P 104]
+https://snkrdunk.com/en/trading-cards/91104   # Blastoise Old Back PROMO [PMCG-P No.009]
