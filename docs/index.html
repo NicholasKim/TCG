@@ -72,6 +72,11 @@
   .more { display: block; margin: 16px auto 0; font: inherit; font-size: 13px; color: inherit; cursor: pointer;
     background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 20px; }
   .more[hidden] { display: none; }
+  .source { font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--accent); margin: 0 0 6px; }
+  #kream { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 16px; }
+  #kream h2 { font-size: 17px; margin: 0 0 4px; }
+  #kream iframe { display: block; width: 100%; height: 760px; border: 1px solid var(--border); border-radius: 10px; margin-top: 12px; background: #fff; }
+  #kream a { color: var(--accent); }
   .group { font-size: 15px; margin: 20px 0 8px; }
   .group:first-child { margin-top: 0; }
   .markets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
@@ -107,6 +112,12 @@
   <div id="list"></div>
   <button class="more" id="more" type="button" hidden>더 보기</button>
   <section id="detail" hidden></section>
+  <section id="kream" hidden>
+    <div class="source">크림 (KREAM)</div>
+    <h2>크림 포켓몬 카드 시세표</h2>
+    <p class="note" id="kream-note"></p>
+    <iframe title="크림 포켓몬 카드 시세표" loading="lazy" referrerpolicy="no-referrer"></iframe>
+  </section>
   <dialog id="viewer" aria-label="카드 이미지 확대">
     <img alt="">
     <button type="button" aria-label="닫기">×</button>
@@ -290,6 +301,8 @@ function paint() {
   $('#more').hidden = !(search.state === 'ok' && search.page < search.totalPages);
 
   if (selected) paintDetail();
+  const open = cards.find((c) => c.id === selected);
+  if (open) paintKream(open); else $('#kream').hidden = true;
 }
 
 function select(card) {
@@ -331,6 +344,7 @@ function paintDetail() {
   photo.addEventListener('click', () => openViewer(card));
 
   box.replaceChildren(photo, el('div', {},
+    el('div', { className: 'source', textContent: '스니덩 (SNKRDUNK)' }),
     el('div', { className: 'note', textContent: card.cardNumber ? `카드 번호 ${card.cardNumber}` : '' }),
     el('h2', { textContent: title(card) }),
     el('div', { className: 'note' }, el('span', { className: 'badge', textContent: EDITIONS[card.edition] }),
@@ -340,8 +354,7 @@ function paintDetail() {
       el('span', { textContent: `${gradeFilter ? GRADE_NAME[gradeFilter] : '전체'} 현재 최저 판매가${status ? ' · ' + status : ''}`
         + (data && data.sourceCurrency ? ` · ${data.sourceCurrency} 가격을 환율 ${data.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }),
       refresh),
-    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗'), market(kreamUrl(card), '크림에서 검색 ↗'),
-      market('https://content.kream.co.kr/tcg-chart/pokemon', '크림 포켓몬 시세표 ↗')),
+    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗')),
     ...trendSection(card),
     el('h3', { textContent: '등급별 최저가 (스니덩)' }),
     data
@@ -351,6 +364,24 @@ function paintDetail() {
             el('tr', { className: c.id === gradeFilter ? 'sel' : '' },
               el('td', { textContent: GRADE_NAME[c.id] || c.name }), el('td', { textContent: money(c.price) })))))
       : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' })));
+}
+
+// 크림 시세표 화면을 그대로 끼워 넣는다. 크림은 자동 조회를 막고 있어 값을 읽어 올 수는 없고,
+// 사용자의 브라우저가 크림 화면을 직접 여는 방식이다. 카드별 주소가 없어 등급만 맞춰서 연다.
+const KREAM_CHART = 'https://content.kream.co.kr/tcg-chart/pokemon';
+const KREAM_GRADE = { psa_10: 'PSA 10', psa_9: 'PSA 9', like_new: 'Ungraded', minor_scratches: 'Ungraded',
+  moderate_scratches: 'Ungraded', significant_damage: 'Ungraded' };
+function paintKream(card) {
+  const box = $('#kream');
+  box.hidden = false;
+  const grade = KREAM_GRADE[gradeFilter];
+  const src = KREAM_CHART + (grade ? `?grade=${encodeURIComponent(grade)}` : '');
+  const frame = box.querySelector('iframe');
+  if (frame.getAttribute('src') !== src) frame.setAttribute('src', src);  // 주소가 바뀔 때만 다시 불러온다
+  const find = [card.pokemonKo, (card.cardNumber || '').replace(/^.*\s/, '')].filter(Boolean).join(' ') || card.name;
+  $('#kream-note').replaceChildren(
+    `아래는 크림 화면 그대로입니다${grade ? ` (${grade} 기준)` : ''}. 이 카드로 자동 이동하지 않으니 화면 안에서 "${find}"를 찾아 주세요. `,
+    el('a', { href: kreamUrl(card), target: '_blank', rel: 'noopener', textContent: '크림에서 이 카드 검색 ↗' }));
 }
 
 // 거래가 추이 그래프(기간 선택)와 최근 거래 내역.
