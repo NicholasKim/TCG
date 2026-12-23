@@ -252,7 +252,7 @@ async function api(path) {
   const res = await fetch(API + path);
   if (res.status === 401) { location.reload(); throw new Error('비밀번호 입력이 필요합니다'); }  // 잠금 쿠키 만료 → 비밀번호 화면으로
   const data = await res.json();
-  if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok || data.error) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 
@@ -406,6 +406,16 @@ function select(card) {
   loadTrend(card);
 }
 
+// 크림 통합검색을 새 탭으로 연다. 크림의 카드 이름은 "포켓몬 TCG 리자몽 ex SAR 샤이니 트레져 ex" 꼴이라
+// 스니덩 이름의 앞부분(이름 + 희귀도)을 한글로 바꿔 검색어로 쓴다. 한글 이름이 없으면 영문 이름으로 찾는다.
+function kreamSearchUrl(card) {
+  const cut = (name) => name.split(/[\[(]|\s:/)[0].trim();
+  const keyword = card.nameKo
+    ? `포켓몬 TCG ${cut(card.nameKo).replace(/\bMEGA\b/gi, '메가').replace(/['’]s\s+/g, '의 ')}`
+    : `Pokemon TCG ${cut(card.name)}`;
+  return `https://kream.co.kr/search?keyword=${encodeURIComponent(keyword)}`;
+}
+
 function paintDetail() {
   const card = findCard(selected);
   if (!card) return;
@@ -441,7 +451,7 @@ function paintDetail() {
       el('span', { textContent: `${gradeFilter ? GRADE_NAME[gradeFilter] : '전체'} 현재 최저 판매가${status ? ' · ' + status : ''}`
         + (data && data.sourceCurrency ? ` · ${data.sourceCurrency} 가격을 환율 ${data.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }),
       refresh),
-    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗'), markButton(card, true)),
+    el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗'), market(kreamSearchUrl(card), '크림에서 검색 ↗'), markButton(card, true)),
     ...trendSection(card),
     el('h3', { textContent: '등급별 최저가 (스니덩)' }),
     data
@@ -457,6 +467,7 @@ function paintDetail() {
 // 그 검색어로 찾는다. 검색어는 직접 고쳐서 다시 찾을 수 있다.
 let domestic = { key: '', state: 'idle', data: null, error: '' };
 let domesticSeq = 0;
+let domesticOff = false;  // 네이버 검색 키가 없는 배포에서는 상자를 숨긴다
 
 function domesticDefault() {
   const card = findCard(selected);
@@ -479,13 +490,14 @@ async function loadDomestic(q) {
     domestic = { ...domestic, state: 'ok', data };
   } catch (e) {
     if (seq !== domesticSeq) return;
+    if (e.status === 501) { domesticOff = true; $('#domestic').hidden = true; return; }
     domestic = { ...domestic, state: 'error', error: String(e.message || e) };
   }
   renderDomestic();
 }
 
 function paintDomestic() {
-  const d = domesticDefault();
+  const d = domesticOff ? null : domesticDefault();
   $('#domestic').hidden = !d;
   if (!d) { domestic.key = ''; domesticSeq++; return; }
   if (d.key === domestic.key) return;
