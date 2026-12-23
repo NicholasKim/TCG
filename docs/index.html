@@ -23,7 +23,8 @@
   main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; }
   h1 { font-size: 22px; margin: 0 0 4px; }
   .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 16px; }
-  input[type=search] { font: inherit; color: inherit; background: var(--surface-1); width: 100%;
+  /* 글자가 16px 보다 작으면 모바일(iOS) 브라우저가 입력창을 누를 때 화면을 확대한다. */
+  input[type=search] { font: inherit; font-size: 16px; color: inherit; background: var(--surface-1); width: 100%;
     border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
   .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
   .filters .label { font-size: 12px; color: var(--text-secondary); width: 32px; }
