@@ -1,7 +1,7 @@
 // Cloudflare Worker: 시세 페이지(../docs 의 정적 파일)와 스니덩 조회 API 를 한 주소에서 제공한다.
 //
 //   GET /                              -> 시세 페이지 (wrangler.toml 의 [assets] 가 docs/ 를 그대로 서빙)
-//   GET /api/search?q=리자몽&edition=jp  -> 스니덩에서 포켓몬 싱글 카드를 검색 (edition: jp | en | kr, 생략 가능)
+//   GET /api/search?q=리자몽&edition=jp  -> 스니덩에서 포켓몬 싱글 카드를 검색 (edition: jp | en, 생략 가능)
 //   GET /api/price?id=91103            -> 카드 한 장의 등급별 현재 최저 판매가
 //   GET /api/history?id=91103&grade=psa_10 -> 일별 거래가 추이와 최근 거래 내역 (grade 생략 시 전체 등급)
 //   GET /api/domestic?q=리자몽 ex SAR  -> 국내 쇼핑몰 판매가 (네이버 쇼핑 검색 공식 API)
@@ -38,15 +38,15 @@ const PER_PAGE = 40;
 const SSR_RE = /<script id="__product-detail__SSR_DATA__"[^>]*>([\s\S]*?)<\/script>/;
 
 // 판본: 스니덩은 북미판 이름에 "[EN]" 이나 "[PAF EN 234/091]", "[English Ver.]" 를,
-// 한글판에 "(Korean Ver.)" 를 붙인다. 표기가 없으면 일본판이다.
+// 한글판에 "(Korean Ver.)" 나 "[KR]" 을 붙인다. 표기가 없으면 일본판이다.
+// 스니덩에는 한글판이 프로모 몇 장뿐이라 검색 결과에서 뺀다(판본 구분은 걸러 내는 데만 쓴다).
 const EDITION_RE = {
   en: [/english\s*ver/i, /\[(?:[^\]]*\s)?EN(?:\s[^\]]*)?\]/],
   kr: [/korean\s*ver/i, /\[(?:[^\]]*\s)?KR(?:\s[^\]]*)?\]/],
 };
 const isEdition = (name, edition) => EDITION_RE[edition].some((re) => re.test(name));
 // 판본을 골랐을 때 검색어에 덧붙이는 말. 이 말이 있어야 스니덩이 그 판본 카드를 찾아 준다.
-// 한글판은 이름에 "(Korean Ver.)" 또는 "[KR]" 로 적혀 있다. 둘 다 찾아 주는 검색어는 일본어 "韓国" 뿐이다.
-const EDITION_KEYWORD = { en: ' EN', kr: ' 韓国' };
+const EDITION_KEYWORD = { en: ' EN' };
 
 // 포켓몬 이름 변환표 (영어 <-> 한글). 긴 이름부터 맞춰 "뮤츠" 가 "뮤" 로 잘리지 않게 한다.
 const byLength = (a, b) => b.length - a.length;
@@ -137,7 +137,7 @@ export default {
       }
       if (url.pathname === '/api/search') {
         const q = param('q').slice(0, 80);
-        const edition = EDITION_RE[param('edition')] || param('edition') === 'jp' ? param('edition') : '';
+        const edition = ['jp', 'en'].includes(param('edition')) ? param('edition') : '';
         const page = Math.min(Math.max(parseInt(param('page'), 10) || 1, 1), 50);
         if (!q) return json({ error: '검색어(q)가 필요합니다' }, 400);
         const key = `search/${edition}/${page}/${encodeURIComponent(q.toLowerCase())}`;
@@ -299,7 +299,7 @@ async function searchCards(q, edition, page, ctx) {
       minPrice: conv((p.price || {}).value),
       ...extra,
     };
-    if (!edition || card.edition === edition) cards.push(card);
+    if (card.edition !== 'kr' && (!edition || card.edition === edition)) cards.push(card);
   }
   const info = data.pageInfo || {};
   return { query: q, keyword, edition, page, totalPages: info.totalPages || 0, totalItems: info.totalItems || 0, cards, fetchedAt: new Date().toISOString() };

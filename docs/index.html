@@ -157,7 +157,7 @@
 const API = ((window.TCG_CONFIG || {}).workerUrl || '').replace(/\/+$/, '');
 const LIVE_TTL = 60 * 1000;   // 같은 카드의 등급별 가격은 60초 안에 다시 조회하지 않는다
 const LIVE_BATCH = 12;        // 등급을 골랐을 때 등급별 가격을 자동으로 조회할 카드 수
-const EDITIONS = { jp: '일본판', en: '북미판', kr: '한글판' };
+const EDITIONS = { jp: '일본판', en: '북미판' };
 const GRADES = [
   ['like_new', 'A'], ['minor_scratches', 'B'], ['moderate_scratches', 'C'], ['significant_damage', 'D'],
   ['psa_10', 'PSA 10'], ['psa_9', 'PSA 9'], ['psa_8_below', 'PSA 8 이하'],
@@ -369,7 +369,7 @@ function paint() {
     b.addEventListener('click', () => select(c));
     return el('div', { className: 'tile' }, b, markButton(c));
   };
-  // 판본을 고르지 않았으면 일본판 / 북미판 / 한글판으로 묶어서 보여준다.
+  // 판본을 고르지 않았으면 일본판 / 북미판으로 묶어서 보여준다.
   const groups = Object.keys(EDITIONS).map((ed) => [ed, shown.filter((c) => c.edition === ed)]).filter(([, g]) => g.length);
   list.replaceChildren(...groups.flatMap(([ed, g]) => [
     el('h2', { className: 'group', textContent: `${EDITIONS[ed]} ${g.length}장` }),
@@ -463,8 +463,8 @@ function paintDetail() {
       : el('p', { className: 'note', textContent: l && l.state === 'error' ? '등급별 가격을 받아오지 못했습니다.' : '불러오는 중…' })));
 }
 
-// 국내 쇼핑몰 판매가(네이버 쇼핑 검색). 카드를 고르면 그 카드의 한글 이름과 번호로, 한글판 필터로 검색하면
-// 그 검색어로 찾는다. 검색어는 직접 고쳐서 다시 찾을 수 있다.
+// 국내 쇼핑몰 판매가(네이버 쇼핑 검색). 카드를 고르면 그 카드의 한글 이름과 번호로 찾는다.
+// 검색어는 직접 고쳐서 다시 찾을 수 있다.
 let domestic = { key: '', state: 'idle', data: null, error: '' };
 let domesticSeq = 0;
 let domesticOff = false;  // 네이버 검색 키가 없는 배포에서는 상자를 숨긴다
@@ -476,7 +476,6 @@ function domesticDefault() {
     const num = (card.cardNumber || '').match(/\d+\/\d+/);
     return { key: `card/${card.id}`, q: `포켓몬카드 ${base}${num ? ' ' + num[0] : ''}` };
   }
-  if (!showSaved && editionFilter === 'kr' && search.q) return { key: `q/${search.q}`, q: `포켓몬카드 ${search.q} 한글판` };
   return null;
 }
 
