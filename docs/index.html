@@ -9,14 +9,14 @@
     color-scheme: light;
     --bg: #f5f5f4; --surface-1: #ffffff; --border: #e3e3e0;
     --text-primary: #191919; --text-secondary: #666666; --accent: #257de0; --grid: #e9e9e6;
-    --up: #d42f2f; --down: #1f6fd6;
+    --up: #d42f2f; --down: #1f6fd6; --good: #1a7f37; --warn: #b45309; --bad: #c62828;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
       --bg: #101010; --surface-1: #191919; --border: #303030;
       --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced; --grid: #2a2a2a;
-      --up: #ff6b6b; --down: #62a6ff;
+      --up: #ff6b6b; --down: #62a6ff; --good: #4cc38a; --warn: #f5a524; --bad: #ff6b6b;
     }
   }
   * { box-sizing: border-box; }
@@ -106,6 +106,10 @@
     border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; text-align: right; font-variant-numeric: tabular-nums; }
   .guide { font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .guide b { color: var(--text-primary); }
+  /* 판정 색: 초록 = 매수 고려, 주황 = 적정가, 빨강 = 비싼 편 */
+  .tone-good { color: var(--good) !important; }
+  .tone-warn { color: var(--warn) !important; }
+  .tone-bad { color: var(--bad) !important; }
   .guide-box { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-top: 16px; font-size: 13px; }
   .guide-box h3 { margin: 0 0 6px !important; }
   .guide-box dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; margin: 0 0 8px; }
@@ -342,8 +346,9 @@ function buyGuide(card) {
   const trendText = change == null ? '비교할 거래가 부족'
     : `${change > 0 ? '▲ +' : change < 0 ? '▼ −' : ''}${Math.abs(change).toFixed(1)}% · ${{ up: '상승세', down: '하락세', flat: '보합' }[dir]}`;
   const price = gradeFilter ? tilePrice(card).value : undefined;
-  let verdict = '', reason = '';
+  let verdict = '', reason = '', tone = '';
   if (gradeFilter && price != null) {
+    tone = price <= low ? 'good' : price <= fair * 1.03 ? 'warn' : 'bad';
     if (price <= low) {
       verdict = dir === 'down' ? '싼 편 · 하락 중' : '매수 고려';
       reason = `현재 최저 매물이 최근 ${span}일 거래가의 하위 25%보다 쌉니다.`
@@ -360,16 +365,16 @@ function buyGuide(card) {
     verdict = '매물 없음';
     reason = '이 등급의 판매 매물이 지금은 없습니다.';
   }
-  return { low, fair, span, change, dir, trendText, price, verdict, reason, count: recent.length };
+  return { low, fair, span, change, dir, trendText, price, verdict, reason, tone, count: recent.length };
 }
 
-// 목록용 한 줄. 구매 금액을 적지 않은 카드에만, 추이를 받아 둔 경우에 보여준다.
+// 목록용 한 줄. 구매 금액을 적지 않은 카드에 보여준다. 등급을 고르면 목록의 모든 카드를 판정한다.
 function guideLine(card) {
   if (paidOf(card.id) != null) return '';
   const g = buyGuide(card);
   if (!g || g.lack) return '';
   if (!gradeFilter) return el('div', { className: 'guide', textContent: `최근 30일 거래가 ${g.trendText}` });
-  return el('div', { className: 'guide' }, el('div', { textContent: `적정 ${money(g.low)}~${money(g.fair)}` }), el('b', { textContent: g.verdict }));
+  return el('div', { className: 'guide' }, el('div', { textContent: `적정 ${money(g.low)}~${money(g.fair)}` }), el('b', { className: g.tone ? `tone-${g.tone}` : '', textContent: g.verdict }));
 }
 
 // 상세 화면용 상자.
@@ -386,7 +391,7 @@ function guideBox(card) {
     el('dl', {},
       ...row('적정 구매가', `${money(g.low)} ~ ${money(g.fair)}`),
       ...row('최근 30일 추세', g.trendText),
-      ...(g.verdict ? row('지금 사기에는', el('span', { className: 'verdict', textContent: g.verdict })) : [])),
+      ...(g.verdict ? row('지금 사기에는', el('span', { className: `verdict${g.tone ? ` tone-${g.tone}` : ''}`, textContent: g.verdict })) : [])),
     g.reason ? el('p', { className: 'note', textContent: g.reason }) : '',
     el('p', { className: 'note', textContent: (gradeFilter ? ''
       : '등급을 고르면 그 등급의 현재 매물가와 비교해 줍니다. 전체 등급 거래가에는 PSA 10과 일반 카드가 섞여 있어 매물가와 비교하기 어렵습니다. ')
@@ -457,9 +462,13 @@ let gradeRun = 0;
 async function loadGrades() {
   if (!gradeFilter) return;
   const run = ++gradeRun;  // 검색·등급이 바뀌면 이전 조회 순서는 그만둔다
-  const queue = visible().filter((c) => !live.has(c.id));
+  // 등급별 가격과 함께 거래가 추이도 받아 둔다(구매 참고 판정에 쓴다).
+  const queue = visible().filter((c) => !live.has(c.id) || !trend.has(`${c.id}/${gradeFilter}`));
   const worker = async () => {
-    while (queue.length && run === gradeRun && gradeFilter) await loadLive(queue.shift());
+    while (queue.length && run === gradeRun && gradeFilter) {
+      const c = queue.shift();
+      await Promise.all([loadLive(c), loadTrend(c)]);
+    }
   };
   await Promise.all(Array.from({ length: LIVE_BATCH }, worker));
 }
