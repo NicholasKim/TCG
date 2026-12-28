@@ -156,7 +156,7 @@
 // API 주소. 비어 있으면 이 페이지와 같은 주소(Cloudflare Worker)의 /api 를 쓴다.
 const API = ((window.TCG_CONFIG || {}).workerUrl || '').replace(/\/+$/, '');
 const LIVE_TTL = 60 * 1000;   // 같은 카드의 등급별 가격은 60초 안에 다시 조회하지 않는다
-const LIVE_BATCH = 12;        // 등급을 골랐을 때 등급별 가격을 자동으로 조회할 카드 수
+const LIVE_BATCH = 6;         // 등급별 가격을 동시에 조회할 카드 수
 const EDITIONS = { jp: '일본판', en: '북미판' };
 const GRADES = [
   ['like_new', 'A'], ['minor_scratches', 'B'], ['moderate_scratches', 'C'], ['significant_damage', 'D'],
@@ -305,9 +305,17 @@ async function loadLive(card, force = false) {
   return promise;
 }
 
-// 등급을 골랐을 때만 목록 상위 카드의 등급별 가격이 필요하다.
-function loadGrades() {
-  if (gradeFilter) visible().slice(0, LIVE_BATCH).forEach((c) => loadLive(c));
+// 등급을 골랐을 때만 목록 카드의 등급별 가격이 필요하다. "더 보기"로 늘어난 카드까지
+// 모두 조회하되, 한꺼번에 몰리지 않도록 LIVE_BATCH 장씩 차례로 받아온다.
+let gradeRun = 0;
+async function loadGrades() {
+  if (!gradeFilter) return;
+  const run = ++gradeRun;  // 검색·등급이 바뀌면 이전 조회 순서는 그만둔다
+  const queue = visible().filter((c) => !live.has(c.id));
+  const worker = async () => {
+    while (queue.length && run === gradeRun && gradeFilter) await loadLive(queue.shift());
+  };
+  await Promise.all(Array.from({ length: LIVE_BATCH }, worker));
 }
 
 // 목록에 표시할 가격과 설명. 등급을 고르지 않았으면 검색 결과의 전체 최저가를 쓴다.
@@ -318,7 +326,7 @@ function tilePrice(card) {
   if (l && l.data) return { price: money((l.data.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null), note };
   if (l && l.state === 'error') return { price: '조회 실패', note };
   if (l && l.state === 'loading') return { price: '조회 중…', note };
-  return { price: '—', note: '카드를 열면 조회합니다' };
+  return { price: '조회 대기…', note };
 }
 
 function chips(box, label, options, current, onPick) {
