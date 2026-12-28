@@ -345,27 +345,46 @@ function buyGuide(card) {
   const dir = change == null ? '' : change > 5 ? 'up' : change < -5 ? 'down' : 'flat';
   const trendText = change == null ? '비교할 거래가 부족'
     : `${change > 0 ? '▲ +' : change < 0 ? '▼ −' : ''}${Math.abs(change).toFixed(1)}% · ${{ up: '상승세', down: '하락세', flat: '보합' }[dir]}`;
+  // 상승 전환: 한 달 흐름은 아직 상승세가 아닌데(하락·보합) 최근 10일 거래가가 그 앞 20일보다 5% 넘게 올랐을 때.
+  const d10 = within(10, -1), d10to30 = within(30, 10);
+  const shortChange = d10.length >= 3 && d10to30.length >= 3 ? (quantile(d10, 0.5) / quantile(d10to30, 0.5) - 1) * 100 : null;
+  const turning = shortChange != null && shortChange > 5 && dir !== 'up';
+  const shortText = shortChange == null ? '비교할 거래가 부족'
+    : `${shortChange > 0 ? '▲ +' : shortChange < 0 ? '▼ −' : ''}${Math.abs(shortChange).toFixed(1)}%${turning ? ' · 상승 전환' : ''}`;
+
+  // 판정. 초록 = 살 만한 때, 주황 = 지켜볼 때, 빨강 = 비쌀 때.
+  //  - 상승 전환이면 초록. 단 매물이 거래 중앙값보다 15% 넘게 비싸면 주황.
+  //  - 싼 매물(하위 25% 이하)은 초록. 단 아직 하락세면 더 내릴 수 있으니 주황.
+  //  - 적정가 수준(중앙값 +3% 이내)은 주황, 그보다 비싸면 빨강.
   const price = gradeFilter ? tilePrice(card).value : undefined;
   let verdict = '', reason = '', tone = '';
   if (gradeFilter && price != null) {
-    tone = price <= low ? 'good' : price <= fair * 1.03 ? 'warn' : 'bad';
-    if (price <= low) {
-      verdict = dir === 'down' ? '싼 편 · 하락 중' : '매수 고려';
+    const over = (price / fair - 1) * 100;
+    const falling = dir === 'down' && !turning;
+    if (turning && over <= 15) {
+      tone = 'good'; verdict = '상승 전환 · 매수 고려';
+      reason = `최근 10일 거래가가 그 앞 20일보다 ${shortChange.toFixed(1)}% 올라 오름세로 돌아서는 중입니다.`
+        + (price <= fair * 1.03 ? ' 현재 최저 매물도 거래 중앙값 수준입니다.' : ` 다만 현재 최저 매물은 거래 중앙값보다 ${over.toFixed(0)}% 비쌉니다.`);
+    } else if (turning) {
+      tone = 'warn'; verdict = '상승 전환 · 매물은 비쌈';
+      reason = `거래가가 오름세로 돌아서는 중이지만, 현재 최저 매물이 최근 ${span}일 거래 중앙값보다 ${over.toFixed(0)}% 비쌉니다.`;
+    } else if (price <= low) {
+      tone = falling ? 'warn' : 'good'; verdict = falling ? '싼 편 · 하락 중이라 관망' : '싼 편 · 매수 고려';
       reason = `현재 최저 매물이 최근 ${span}일 거래가의 하위 25%보다 쌉니다.`
-        + (dir === 'down' ? ' 다만 거래가가 내려가는 중이라 더 내려갈 수 있습니다.' : '');
+        + (falling ? ' 다만 거래가가 아직 내려가는 중이라 더 내려갈 수 있습니다.' : '');
     } else if (price <= fair * 1.03) {
-      verdict = dir === 'down' ? '적정가 · 하락 중이라 관망' : '적정가';
+      tone = 'warn'; verdict = falling ? '적정가 · 하락 중이라 관망' : dir === 'up' ? '적정가 · 상승세' : '적정가';
       reason = `현재 최저 매물이 최근 ${span}일 거래 중앙값 수준입니다.`
-        + (dir === 'down' ? ' 거래가가 내려가는 중이라 조금 기다려 볼 만합니다.' : dir === 'up' ? ' 거래가가 오르는 중입니다.' : '');
+        + (falling ? ' 거래가가 내려가는 중이라 조금 기다려 볼 만합니다.' : dir === 'up' ? ' 거래가가 오르는 중입니다.' : '');
     } else {
-      verdict = '비싼 편 · 관망';
-      reason = `현재 최저 매물이 최근 ${span}일 거래 중앙값보다 ${((price / fair - 1) * 100).toFixed(0)}% 비쌉니다. 더 싼 매물이 나오기를 기다리는 편이 낫습니다.`;
+      tone = 'bad'; verdict = '비싼 편 · 관망';
+      reason = `현재 최저 매물이 최근 ${span}일 거래 중앙값보다 ${over.toFixed(0)}% 비쌉니다. 더 싼 매물이 나오기를 기다리는 편이 낫습니다.`;
     }
   } else if (gradeFilter && price === null) {
-    verdict = '매물 없음';
+    verdict = turning ? '상승 전환 · 매물 없음' : '매물 없음';
     reason = '이 등급의 판매 매물이 지금은 없습니다.';
   }
-  return { low, fair, span, change, dir, trendText, price, verdict, reason, tone, count: recent.length };
+  return { low, fair, span, change, dir, trendText, price, verdict, reason, tone, shortText, turning, count: recent.length };
 }
 
 // 목록용 한 줄. 구매 금액을 적지 않은 카드에 보여준다. 등급을 고르면 목록의 모든 카드를 판정한다.
@@ -373,7 +392,8 @@ function guideLine(card) {
   if (paidOf(card.id) != null) return '';
   const g = buyGuide(card);
   if (!g || g.lack) return '';
-  if (!gradeFilter) return el('div', { className: 'guide', textContent: `최근 30일 거래가 ${g.trendText}` });
+  if (!gradeFilter) return el('div', { className: 'guide' }, `최근 30일 거래가 ${g.trendText}`,
+    g.turning ? el('b', { className: 'tone-good', textContent: ' · 상승 전환' }) : '');
   return el('div', { className: 'guide' }, el('div', { textContent: `적정 ${money(g.low)}~${money(g.fair)}` }), el('b', { className: g.tone ? `tone-${g.tone}` : '', textContent: g.verdict }));
 }
 
@@ -391,6 +411,7 @@ function guideBox(card) {
     el('dl', {},
       ...row('적정 구매가', `${money(g.low)} ~ ${money(g.fair)}`),
       ...row('최근 30일 추세', g.trendText),
+      ...row('최근 10일 흐름', el('span', { className: g.turning ? 'tone-good' : '', textContent: g.shortText })),
       ...(g.verdict ? row('지금 사기에는', el('span', { className: `verdict${g.tone ? ` tone-${g.tone}` : ''}`, textContent: g.verdict })) : [])),
     g.reason ? el('p', { className: 'note', textContent: g.reason }) : '',
     el('p', { className: 'note', textContent: (gradeFilter ? ''
