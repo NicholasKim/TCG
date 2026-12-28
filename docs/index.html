@@ -61,8 +61,18 @@
   .searchbar .mark.wide { flex: none; background: var(--surface-1); padding: 8px 12px; font-size: 14px; }
   .meta, .note { color: var(--text-secondary); font-size: 12px; }
   .note { font-size: 13px; }
-  #detail { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
-    padding: 20px; margin-top: 16px; }
+  /* 고른 카드의 상세 화면은 목록 위에 겹쳐 띄운다. */
+  #sheet { width: min(980px, calc(100vw - 16px)); max-width: none; height: fit-content; max-height: calc(100dvh - 16px);
+    padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); color: inherit;
+    overflow: hidden; flex-direction: column; }
+  #sheet[open] { display: flex; }
+  #sheet::backdrop { background: rgba(0, 0, 0, .55); }
+  html:has(#sheet[open]) { overflow: hidden; }
+  .sheet-head { flex: none; display: flex; justify-content: flex-end; padding: 8px 8px 0; }
+  .sheet-head button { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border);
+    background: var(--surface-1); color: inherit; font-size: 22px; line-height: 1; cursor: pointer; }
+  .sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  #detail { padding: 4px 20px 20px; }
   #detail { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 24px; align-items: start; }
   @media (max-width: 720px) { #detail { grid-template-columns: 1fr; } }
   #detail[hidden] { display: none; }
@@ -89,7 +99,7 @@
     background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 20px; }
   .more[hidden] { display: none; }
   .source { font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--accent); margin: 0 0 6px; }
-  #domestic { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 16px; }
+  #domestic { border-top: 1px solid var(--border); padding: 20px; }
   #domestic[hidden] { display: none; }
   #domestic h2 { font-size: 17px; margin: 0 0 12px; }
   #domestic a { color: var(--accent); }
@@ -135,6 +145,9 @@
   <div class="filters" id="grades" role="group" aria-label="등급"></div>
   <div id="list"></div>
   <button class="more" id="more" type="button" hidden>더 보기</button>
+  <dialog id="sheet" aria-label="카드 상세">
+  <div class="sheet-head"><button type="button" id="sheet-close" aria-label="닫기">×</button></div>
+  <div class="sheet-body">
   <section id="detail" hidden></section>
   <section id="domestic" hidden>
     <div class="source">국내 판매가 (네이버쇼핑)</div>
@@ -145,6 +158,8 @@
     </form>
     <div id="domestic-body"></div>
   </section>
+  </div>
+  </dialog>
   <dialog id="viewer" aria-label="카드 이미지 확대">
     <img alt="">
     <button type="button" aria-label="닫기">×</button>
@@ -401,6 +416,7 @@ function paint() {
 function closeDetail() {
   selected = null;
   $('#detail').hidden = true;
+  if ($('#sheet').open) $('#sheet').close();
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 }
 
@@ -409,7 +425,8 @@ function select(card) {
   if (!findCard(card.id)) cards = [card, ...cards];
   history.replaceState(null, '', location.pathname + location.search + '#' + card.id);
   paint();
-  $('#detail').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (!$('#sheet').open) $('#sheet').showModal();
+  $('.sheet-body').scrollTop = 0;
   loadLive(card);
   loadTrend(card);
 }
@@ -662,6 +679,11 @@ async function init() {
   $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(searchTimer); runSearch(); } });
   $('#more').addEventListener('click', () => runSearch(search.page + 1));
   $('#viewer').addEventListener('click', () => $('#viewer').close());
+  // 상세 화면은 × 버튼, 바깥(어두운 부분) 누르기, Esc 로 닫는다.
+  $('#sheet-close').addEventListener('click', () => { closeDetail(); paint(); });
+  $('#sheet').addEventListener('click', (e) => { if (e.target === $('#sheet')) { closeDetail(); paint(); } });
+  $('#sheet').addEventListener('cancel', (e) => { e.preventDefault(); closeDetail(); paint(); });
+  $('#sheet').addEventListener('close', () => { if (!$('#sheet').open && selected) { closeDetail(); paint(); } });
   $('#domestic-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const q = $('#dq').value.trim();
