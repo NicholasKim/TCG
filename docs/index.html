@@ -30,7 +30,8 @@
     border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
   .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
   .filters .label { font-size: 12px; color: var(--text-secondary); width: 32px; }
-  #sorts { margin-bottom: 16px; }
+  #tones { margin-bottom: 16px; }
+  .chip .dot { margin-right: 5px; font-size: 10px; }
   tr.sel td { font-weight: 700; }
   .chip { font: inherit; font-size: 13px; color: var(--text-secondary); background: var(--surface-1);
     border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
@@ -165,6 +166,7 @@
   <div class="filters" id="editions" role="group" aria-label="판본"></div>
   <div class="filters" id="grades" role="group" aria-label="등급"></div>
   <div class="filters" id="sorts" role="group" aria-label="정렬"></div>
+  <div class="filters" id="tones" role="group" aria-label="판정"></div>
   <div id="list"></div>
   <button class="more" id="more" type="button" hidden>더 보기</button>
   <dialog id="sheet" aria-label="카드 상세">
@@ -225,23 +227,22 @@ let showSaved = false;     // true 면 검색 결과 대신 찜한 카드만 보
 const isSaved = (id) => saved.some((c) => c.id === id);
 // 정렬. 스니덩 검색이 지원하는 것은 기본(추천순)과 가격순뿐이다. 가격순은 서버에서 정렬해 받아 오고,
 // 화면에서도 지금 보이는 가격(고른 등급 기준)으로 한 번 더 맞춘다. 가격이 없는 카드는 맨 뒤로 보낸다.
-// 구매 적기순은 화면에서만 정렬한다: 판정이 초록 → 주황 → 빨강 → 판정 없음 순서이고, 같은 색 안에서는
-// 현재 매물가가 거래 중앙값에 비해 싼 카드가 먼저다. 판정은 등급을 골라야 나오므로 등급이 없으면 순서가 바뀌지 않는다.
-const SORTS = [['', '추천순'], ['price_asc', '가격 낮은순'], ['price_desc', '가격 높은순'], ['timing', '구매 적기순']];
-const TONE_RANK = { good: 0, warn: 1, bad: 2 };
-let sortFilter = '';
-function visible() {
+const SORTS = [['', '추천순'], ['price_asc', '가격 낮은순'], ['price_desc', '가격 높은순']];
+// 판정 필터. 구매 참고의 판정 색(초록·주황·빨강)으로 목록을 거른다. 판정은 등급을 골라야 나온다.
+const TONES = [['', '전체'], ['good', '매수 고려'], ['warn', '관망'], ['bad', '비싼 편']];
+let sortFilter = '', toneFilter = '';
+// 판본과 정렬만 적용한 목록. 가격·추이 조회 대상은 판정 필터와 상관없이 이 목록 전체다.
+function listed() {
   const list = showSaved ? saved.filter((c) => !editionFilter || c.edition === editionFilter) : cards;
   if (!sortFilter) return list;
-  if (sortFilter === 'timing') {
-    return list.map((c) => {
-      const g = buyGuide(c);
-      return [c, g && g.tone ? TONE_RANK[g.tone] : 3, g && g.tone ? g.price / g.fair : 0];
-    }).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([c]) => c);
-  }
   const dir = sortFilter === 'price_asc' ? 1 : -1;
   return list.map((c) => [c, tilePrice(c).value]).sort(([, a], [, b]) =>
     (a == null) - (b == null) || (a == null ? 0 : (a - b) * dir)).map(([c]) => c);
+}
+// 화면에 보여줄 목록.
+function visible() {
+  if (!toneFilter || !gradeFilter) return listed();
+  return listed().filter((c) => (buyGuide(c) || {}).tone === toneFilter);
 }
 const findCard = (id) => cards.find((c) => c.id === id) || saved.find((c) => c.id === id);
 
@@ -448,13 +449,14 @@ async function runSearch(page = 1, keepDetail = false) {
   if (editionFilter) params.set('edition', editionFilter);
   if (gradeFilter) params.set('grade', gradeFilter);
   if (sortFilter) params.set('sort', sortFilter);
+  if (toneFilter) params.set('tone', toneFilter);
   history.replaceState(null, '', q ? `?${params}${location.hash}` : location.pathname + location.hash);
   if (!q) { cards = []; search = { q, page: 0, totalPages: 0, totalItems: 0, state: 'idle', error: '' }; paint(); return; }
   if (page === 1) cards = [];
   search = { ...search, q, state: 'loading', error: '' };
   paint();
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(q)}&edition=${editionFilter}&sort=${sortFilter.startsWith('price') ? sortFilter : ''}&page=${page}`);
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}&edition=${editionFilter}&sort=${sortFilter}&page=${page}`);
     if (seq !== searchSeq) return;  // 그 사이 새 검색이 시작됨
     const known = new Set(cards.map((c) => c.id));
     cards = cards.concat(data.cards.filter((c) => !known.has(c.id)));
@@ -493,7 +495,7 @@ async function loadGrades() {
   if (!gradeFilter) return;
   const run = ++gradeRun;  // 검색·등급이 바뀌면 이전 조회 순서는 그만둔다
   // 등급별 가격과 함께 거래가 추이도 받아 둔다(구매 참고 판정에 쓴다).
-  const queue = visible().filter((c) => !live.has(c.id) || !trend.has(`${c.id}/${gradeFilter}`));
+  const queue = listed().filter((c) => !live.has(c.id) || !trend.has(`${c.id}/${gradeFilter}`));
   const worker = async () => {
     while (queue.length && run === gradeRun && gradeFilter) {
       const c = queue.shift();
@@ -541,13 +543,13 @@ function paint() {
     });
 
   chips($('#sorts'), '정렬', SORTS, sortFilter,
-    (v) => {
-      const refetch = !showSaved && (v.startsWith('price') || sortFilter.startsWith('price'));  // 가격순만 서버에서 다시 받는다
-      sortFilter = v;
-      if (refetch) runSearch(1, true); else { runSearch.syncUrl(); paint(); }
-    });
-  if (sortFilter === 'timing' && !gradeFilter) {
-    $('#sorts').append(el('span', { className: 'note', textContent: '구매 적기순은 등급을 골라야 적용됩니다.' }));
+    (v) => { sortFilter = v; if (showSaved) { runSearch.syncUrl(); paint(); } else runSearch(1, true); });
+  chips($('#tones'), '판정', TONES, toneFilter, (v) => { toneFilter = v; runSearch.syncUrl(); paint(); });
+  $('#tones').querySelectorAll('.chip').forEach((b, k) => {
+    if (TONES[k][0]) b.prepend(el('span', { className: `dot tone-${TONES[k][0]}`, textContent: '●' }));
+  });
+  if (toneFilter && !gradeFilter) {
+    $('#tones').append(el('span', { className: 'note', textContent: '판정은 등급을 골라야 나옵니다. 등급을 고르면 적용됩니다.' }));
   }
 
   const toggle = el('button', { className: 'mark wide', type: 'button' });
@@ -587,7 +589,12 @@ function paint() {
     el('h2', { className: 'group', textContent: `${EDITIONS[ed]} ${g.length}장` }),
     el('div', { className: 'grid' }, ...g.map(tile)),
   ]));
-  if (showSaved && !shown.length) {
+  if (toneFilter && gradeFilter && !shown.length && listed().length) {
+    const pending = listed().filter((c) => !buyGuide(c)).length;
+    list.append(el('p', { className: 'note', textContent: pending
+      ? `판정을 조회하는 중입니다… (남은 카드 ${pending}장)`
+      : `불러온 ${listed().length}장 중 "${TONES.find(([v]) => v === toneFilter)[1]}" 판정인 카드가 없습니다.${$('#more').hidden ? '' : ' "더 보기"로 더 불러올 수 있습니다.'}` }));
+  } else if (showSaved && !shown.length) {
     list.append(el('p', { className: 'note', textContent: saved.length
       ? `찜한 카드 중 ${EDITIONS[editionFilter]}은 없습니다.`
       : '찜한 카드가 없습니다. 검색 결과에서 카드 오른쪽 위의 책갈피를 누르면 여기에 모입니다.' }));
@@ -868,6 +875,7 @@ runSearch.syncUrl = () => {
   const params = new URLSearchParams(location.search);
   if (gradeFilter) params.set('grade', gradeFilter); else params.delete('grade');
   if (sortFilter) params.set('sort', sortFilter); else params.delete('sort');
+  if (toneFilter) params.set('tone', toneFilter); else params.delete('tone');
   const qs = params.toString();
   history.replaceState(null, '', (qs ? `?${qs}` : location.pathname) + location.hash);
 };
@@ -878,6 +886,7 @@ async function init() {
   if (EDITIONS[params.get('edition')]) editionFilter = params.get('edition');
   if (GRADE_NAME[params.get('grade')]) gradeFilter = params.get('grade');
   if (SORTS.some(([v]) => v && v === params.get('sort'))) sortFilter = params.get('sort');
+  if (TONES.some(([v]) => v && v === params.get('tone'))) toneFilter = params.get('tone');
   $('#q').addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => runSearch(), 500);  // 입력이 멈춘 뒤에만 검색
