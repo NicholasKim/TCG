@@ -225,11 +225,20 @@ let showSaved = false;     // true 면 검색 결과 대신 찜한 카드만 보
 const isSaved = (id) => saved.some((c) => c.id === id);
 // 정렬. 스니덩 검색이 지원하는 것은 기본(추천순)과 가격순뿐이다. 가격순은 서버에서 정렬해 받아 오고,
 // 화면에서도 지금 보이는 가격(고른 등급 기준)으로 한 번 더 맞춘다. 가격이 없는 카드는 맨 뒤로 보낸다.
-const SORTS = [['', '추천순'], ['price_asc', '가격 낮은순'], ['price_desc', '가격 높은순']];
+// 구매 적기순은 화면에서만 정렬한다: 판정이 초록 → 주황 → 빨강 → 판정 없음 순서이고, 같은 색 안에서는
+// 현재 매물가가 거래 중앙값에 비해 싼 카드가 먼저다. 판정은 등급을 골라야 나오므로 등급이 없으면 순서가 바뀌지 않는다.
+const SORTS = [['', '추천순'], ['price_asc', '가격 낮은순'], ['price_desc', '가격 높은순'], ['timing', '구매 적기순']];
+const TONE_RANK = { good: 0, warn: 1, bad: 2 };
 let sortFilter = '';
 function visible() {
   const list = showSaved ? saved.filter((c) => !editionFilter || c.edition === editionFilter) : cards;
   if (!sortFilter) return list;
+  if (sortFilter === 'timing') {
+    return list.map((c) => {
+      const g = buyGuide(c);
+      return [c, g && g.tone ? TONE_RANK[g.tone] : 3, g && g.tone ? g.price / g.fair : 0];
+    }).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([c]) => c);
+  }
   const dir = sortFilter === 'price_asc' ? 1 : -1;
   return list.map((c) => [c, tilePrice(c).value]).sort(([, a], [, b]) =>
     (a == null) - (b == null) || (a == null ? 0 : (a - b) * dir)).map(([c]) => c);
@@ -445,7 +454,7 @@ async function runSearch(page = 1, keepDetail = false) {
   search = { ...search, q, state: 'loading', error: '' };
   paint();
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(q)}&edition=${editionFilter}&sort=${sortFilter}&page=${page}`);
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}&edition=${editionFilter}&sort=${sortFilter.startsWith('price') ? sortFilter : ''}&page=${page}`);
     if (seq !== searchSeq) return;  // 그 사이 새 검색이 시작됨
     const known = new Set(cards.map((c) => c.id));
     cards = cards.concat(data.cards.filter((c) => !known.has(c.id)));
@@ -532,7 +541,14 @@ function paint() {
     });
 
   chips($('#sorts'), '정렬', SORTS, sortFilter,
-    (v) => { sortFilter = v; if (showSaved) { runSearch.syncUrl(); paint(); } else runSearch(1, true); });
+    (v) => {
+      const refetch = !showSaved && (v.startsWith('price') || sortFilter.startsWith('price'));  // 가격순만 서버에서 다시 받는다
+      sortFilter = v;
+      if (refetch) runSearch(1, true); else { runSearch.syncUrl(); paint(); }
+    });
+  if (sortFilter === 'timing' && !gradeFilter) {
+    $('#sorts').append(el('span', { className: 'note', textContent: '구매 적기순은 등급을 골라야 적용됩니다.' }));
+  }
 
   const toggle = el('button', { className: 'mark wide', type: 'button' });
   toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>';
