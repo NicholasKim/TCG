@@ -145,8 +145,9 @@ export default {
         const edition = ['jp', 'en'].includes(param('edition')) ? param('edition') : '';
         const page = Math.min(Math.max(parseInt(param('page'), 10) || 1, 1), 50);
         if (!q) return json({ error: '검색어(q)가 필요합니다' }, 400);
-        const key = `search/${edition}/${page}/${encodeURIComponent(q.toLowerCase())}`;
-        const result = await cached(key, SEARCH_TTL, ctx, () => searchAll(q, edition, page, ctx));
+        const sort = SORTS[param('sort')] ? param('sort') : '';
+        const key = `search/${edition}/${sort}/${page}/${encodeURIComponent(q.toLowerCase())}`;
+        const result = await cached(key, SEARCH_TTL, ctx, () => searchAll(q, edition, page, sort, ctx));
         return json(result, 200, { 'Cache-Control': `private, max-age=${SEARCH_TTL}` });
       }
       if (url.pathname === '/api/history') {
@@ -243,11 +244,11 @@ async function krwConverter(currency, ctx) {
 
 // 판본을 고르지 않은 첫 페이지는 북미판 검색도 함께 돌려 판본별로 나란히 보여줄 수 있게 한다.
 // (스니덩은 검색어에 "EN" 이 있어야 북미판을 잘 찾아 준다.)
-async function searchAll(q, edition, page, ctx) {
-  if (edition || page > 1) return searchCards(q, edition, page, ctx);
+async function searchAll(q, edition, page, sort, ctx) {
+  if (edition || page > 1) return searchCards(q, edition, page, sort, ctx);
   const [main, en] = await Promise.all([
-    searchCards(q, '', 1, ctx),
-    searchCards(q, 'en', 1, ctx).catch(() => ({ cards: [] })),
+    searchCards(q, '', 1, sort, ctx),
+    searchCards(q, 'en', 1, sort, ctx).catch(() => ({ cards: [] })),
   ]);
   const seen = new Set(main.cards.map((c) => c.id));
   return { ...main, cards: main.cards.concat(en.cards.filter((c) => !seen.has(c.id))) };
@@ -274,7 +275,10 @@ async function fetchHistory(id, grade, ctx) {
   };
 }
 
-async function searchCards(q, edition, page, ctx) {
+// 스니덩 검색이 지원하는 정렬은 기본(추천순)과 가격순뿐이다.
+const SORTS = { price_asc: { sortKey: 'price', sortOrder: 'asc' }, price_desc: { sortKey: 'price', sortOrder: 'desc' } };
+
+async function searchCards(q, edition, page, sort, ctx) {
   // 한글 포켓몬 이름은 스니덩이 알아듣는 영어 이름으로 바꾼다. 예: "리자몽 ex" -> "Charizard ex"
   const keyword = q.replace(KO_NAME_RE, (m) => ` ${KO_TO_EN.get(m)} `).replace(/\s+/g, ' ').trim()
     + (EDITION_KEYWORD[edition] || '');
@@ -285,6 +289,7 @@ async function searchCards(q, edition, page, ctx) {
     itemConditions: 'brand_new_sealed',   // 개별 매물이 아닌 카드(상품) 단위 결과만
     perPage: String(PER_PAGE),
     page: String(page),
+    ...SORTS[sort],
   });
   const data = await (await snkrdunk(`/en/v2/search?${params}`)).json();
   const products = ((data.search || {}).products || []).filter((p) => /^SW---\d+$/.test(p.productCode || ''));
@@ -307,7 +312,7 @@ async function searchCards(q, edition, page, ctx) {
     if (card.edition !== 'other' && (!edition || card.edition === edition)) cards.push(card);
   }
   const info = data.pageInfo || {};
-  return { query: q, keyword, edition, page, totalPages: info.totalPages || 0, totalItems: info.totalItems || 0, cards, fetchedAt: new Date().toISOString() };
+  return { query: q, keyword, edition, sort, page, totalPages: info.totalPages || 0, totalItems: info.totalItems || 0, cards, fetchedAt: new Date().toISOString() };
 }
 
 async function fetchCard(id, ctx) {

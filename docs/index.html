@@ -30,7 +30,7 @@
     border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; }
   .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
   .filters .label { font-size: 12px; color: var(--text-secondary); width: 32px; }
-  #grades { margin-bottom: 16px; }
+  #sorts { margin-bottom: 16px; }
   tr.sel td { font-weight: 700; }
   .chip { font: inherit; font-size: 13px; color: var(--text-secondary); background: var(--surface-1);
     border: 1px solid var(--border); border-radius: 999px; padding: 5px 14px; cursor: pointer; }
@@ -152,6 +152,7 @@
   </div>
   <div class="filters" id="editions" role="group" aria-label="판본"></div>
   <div class="filters" id="grades" role="group" aria-label="등급"></div>
+  <div class="filters" id="sorts" role="group" aria-label="정렬"></div>
   <div id="list"></div>
   <button class="more" id="more" type="button" hidden>더 보기</button>
   <dialog id="sheet" aria-label="카드 상세">
@@ -210,7 +211,17 @@ let saved = [];
 try { saved = (JSON.parse(localStorage.getItem(SAVED_KEY)) || []).filter((c) => c && c.id && c.name); } catch (e) { saved = []; }
 let showSaved = false;     // true 면 검색 결과 대신 찜한 카드만 보여준다
 const isSaved = (id) => saved.some((c) => c.id === id);
-const visible = () => showSaved ? saved.filter((c) => !editionFilter || c.edition === editionFilter) : cards;
+// 정렬. 스니덩 검색이 지원하는 것은 기본(추천순)과 가격순뿐이다. 가격순은 서버에서 정렬해 받아 오고,
+// 화면에서도 지금 보이는 가격(고른 등급 기준)으로 한 번 더 맞춘다. 가격이 없는 카드는 맨 뒤로 보낸다.
+const SORTS = [['', '추천순'], ['price_asc', '가격 낮은순'], ['price_desc', '가격 높은순']];
+let sortFilter = '';
+function visible() {
+  const list = showSaved ? saved.filter((c) => !editionFilter || c.edition === editionFilter) : cards;
+  if (!sortFilter) return list;
+  const dir = sortFilter === 'price_asc' ? 1 : -1;
+  return list.map((c) => [c, tilePrice(c).value]).sort(([, a], [, b]) =>
+    (a == null) - (b == null) || (a == null ? 0 : (a - b) * dir)).map(([c]) => c);
+}
 const findCard = (id) => cards.find((c) => c.id === id) || saved.find((c) => c.id === id);
 
 function persistSaved() {
@@ -316,13 +327,14 @@ async function runSearch(page = 1, keepDetail = false) {
   const params = new URLSearchParams({ q });
   if (editionFilter) params.set('edition', editionFilter);
   if (gradeFilter) params.set('grade', gradeFilter);
+  if (sortFilter) params.set('sort', sortFilter);
   history.replaceState(null, '', q ? `?${params}${location.hash}` : location.pathname + location.hash);
   if (!q) { cards = []; search = { q, page: 0, totalPages: 0, totalItems: 0, state: 'idle', error: '' }; paint(); return; }
   if (page === 1) cards = [];
   search = { ...search, q, state: 'loading', error: '' };
   paint();
   try {
-    const data = await api(`/api/search?q=${encodeURIComponent(q)}&edition=${editionFilter}&page=${page}`);
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}&edition=${editionFilter}&sort=${sortFilter}&page=${page}`);
     if (seq !== searchSeq) return;  // 그 사이 새 검색이 시작됨
     const known = new Set(cards.map((c) => c.id));
     cards = cards.concat(data.cards.filter((c) => !known.has(c.id)));
@@ -402,6 +414,9 @@ function paint() {
       const open = findCard(selected);
       if (open) loadTrend(open);
     });
+
+  chips($('#sorts'), '정렬', SORTS, sortFilter,
+    (v) => { sortFilter = v; if (showSaved) { runSearch.syncUrl(); paint(); } else runSearch(1, true); });
 
   const toggle = el('button', { className: 'mark wide', type: 'button' });
   toggle.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>';
@@ -718,6 +733,7 @@ function openViewer(card) {
 runSearch.syncUrl = () => {
   const params = new URLSearchParams(location.search);
   if (gradeFilter) params.set('grade', gradeFilter); else params.delete('grade');
+  if (sortFilter) params.set('sort', sortFilter); else params.delete('sort');
   const qs = params.toString();
   history.replaceState(null, '', (qs ? `?${qs}` : location.pathname) + location.hash);
 };
@@ -727,6 +743,7 @@ async function init() {
   $('#q').value = params.get('q') || '';
   if (EDITIONS[params.get('edition')]) editionFilter = params.get('edition');
   if (GRADE_NAME[params.get('grade')]) gradeFilter = params.get('grade');
+  if (SORTS.some(([v]) => v && v === params.get('sort'))) sortFilter = params.get('sort');
   $('#q').addEventListener('input', () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => runSearch(), 500);  // 입력이 멈춘 뒤에만 검색
