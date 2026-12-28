@@ -9,12 +9,14 @@
     color-scheme: light;
     --bg: #f5f5f4; --surface-1: #ffffff; --border: #e3e3e0;
     --text-primary: #191919; --text-secondary: #666666; --accent: #257de0; --grid: #e9e9e6;
+    --up: #d42f2f; --down: #1f6fd6;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
       --bg: #101010; --surface-1: #191919; --border: #303030;
       --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced; --grid: #2a2a2a;
+      --up: #ff6b6b; --down: #62a6ff;
     }
   }
   * { box-sizing: border-box; }
@@ -95,6 +97,13 @@
   th, td { padding: 6px 4px; border-bottom: 1px solid var(--border); text-align: left; }
   td:last-child, th:last-child { text-align: right; font-variant-numeric: tabular-nums; }
   th { color: var(--text-secondary); font-weight: 500; }
+  /* 내 구매 금액 대비 차액. 오르면 빨강 ▲, 내리면 파랑 ▼ (색만으로 구분하지 않도록 기호를 함께 쓴다). */
+  .diff { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  .diff.up { color: var(--up); }
+  .diff.down { color: var(--down); }
+  .paid { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 12px; font-size: 13px; }
+  .paid input { font: inherit; font-size: 16px; color: inherit; background: var(--surface-1); width: 150px;
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; text-align: right; font-variant-numeric: tabular-nums; }
   .more { display: block; margin: 16px auto 0; font: inherit; font-size: 13px; color: inherit; cursor: pointer;
     background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 8px 20px; }
   .more[hidden] { display: none; }
@@ -204,13 +213,38 @@ const isSaved = (id) => saved.some((c) => c.id === id);
 const visible = () => showSaved ? saved.filter((c) => !editionFilter || c.edition === editionFilter) : cards;
 const findCard = (id) => cards.find((c) => c.id === id) || saved.find((c) => c.id === id);
 
+function persistSaved() {
+  try { localStorage.setItem(SAVED_KEY, JSON.stringify(saved)); } catch (e) { /* 저장소를 못 쓰면 이번 방문 동안만 유지 */ }
+}
+
+// 찜한 카드에 적어 둔 내 구매 금액(원). 없으면 undefined.
+const paidOf = (id) => (saved.find((c) => c.id === id) || {}).paid;
+function setPaid(id, text) {
+  const card = saved.find((c) => c.id === id);
+  if (!card) return;
+  const digits = String(text).replace(/\D/g, '');
+  if (digits) card.paid = Number(digits); else delete card.paid;
+  persistSaved();
+  paint();
+}
+
+// 구매 금액 대비 현재 시세의 차액 표시. 구매 금액이나 시세가 없으면 null.
+function diffLabel(id, value) {
+  const paid = paidOf(id);
+  if (paid == null || value == null) return null;
+  const d = Math.round(value - paid);
+  const pct = paid ? ` (${d > 0 ? '+' : ''}${(d / paid * 100).toFixed(1)}%)` : '';
+  const text = d === 0 ? '구매가와 같음' : `${d > 0 ? '▲ +' : '▼ −'}${money(Math.abs(d))}${pct.replace('-', '−')}`;
+  return el('div', { className: `diff ${d > 0 ? 'up' : d < 0 ? 'down' : ''}`, textContent: text, title: `내 구매 금액 ${money(paid)} 대비` });
+}
+
 function toggleSaved(card) {
   if (isSaved(card.id)) saved = saved.filter((c) => c.id !== card.id);
   else {
     const { id, name, nameKo, pokemonKo, cardNumber, edition, url, thumbnail, minPrice } = card;
     saved = [{ id, name, nameKo, pokemonKo, cardNumber, edition, url, thumbnail, minPrice }, ...saved];
   }
-  try { localStorage.setItem(SAVED_KEY, JSON.stringify(saved)); } catch (e) { /* 저장소를 못 쓰면 이번 방문 동안만 유지 */ }
+  persistSaved();
   if (showSaved && selected === card.id && !isSaved(card.id)) closeDetail();
   paint();
 }
@@ -336,9 +370,15 @@ async function loadGrades() {
 // 목록에 표시할 가격과 설명. 등급을 고르지 않았으면 검색 결과의 전체 최저가를 쓴다.
 function tilePrice(card) {
   const l = live.get(card.id);
-  if (!gradeFilter) return { price: money(l && l.data ? l.data.minPrice : card.minPrice), note: '전체 최저가' };
+  if (!gradeFilter) {
+    const value = l && l.data ? l.data.minPrice : card.minPrice;
+    return { price: money(value), value, note: '전체 최저가' };
+  }
   const note = `${GRADE_NAME[gradeFilter]} 최저가`;
-  if (l && l.data) return { price: money((l.data.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null), note };
+  if (l && l.data) {
+    const value = (l.data.conditions.find((c) => c.id === gradeFilter) || {}).price ?? null;
+    return { price: money(value), value, note };
+  }
   if (l && l.state === 'error') return { price: '조회 실패', note };
   if (l && l.state === 'loading') return { price: '조회 중…', note };
   return { price: '조회 대기…', note };
@@ -380,13 +420,14 @@ function paint() {
 
   const list = $('#list');
   const tile = (c) => {
-    const { price, note } = tilePrice(c);
+    const { price, value, note } = tilePrice(c);
     const b = el('button', { className: 'card', type: 'button' },
       el('img', { src: c.thumbnail ? c.thumbnail + '?size=m' : '', alt: '', loading: 'lazy' }),
       el('div', {},
         el('div', { className: 'meta', textContent: c.cardNumber || '' }),
         el('div', { className: 'name', textContent: title(c) }),
         el('div', { className: 'price', textContent: price }),
+        diffLabel(c.id, value) || '',
         el('div', { className: 'meta' }, el('span', { className: 'badge', textContent: EDITIONS[c.edition] }), note)));
     b.setAttribute('aria-pressed', String(selected === c.id));
     b.addEventListener('click', () => select(c));
@@ -465,6 +506,18 @@ function paintDetail() {
   photo.setAttribute('aria-label', '카드 이미지 크게 보기');
   photo.addEventListener('click', () => openViewer(card));
 
+  // 찜한 카드에는 내 구매 금액을 적어 둘 수 있다. 입력 중에 화면이 다시 그려져도 커서를 잃지 않게 한다.
+  let paidRow = '';
+  if (isSaved(card.id)) {
+    const old = document.activeElement && document.activeElement.id === 'paid' ? document.activeElement : null;
+    const input = el('input', { id: 'paid', type: 'text', inputMode: 'numeric', autocomplete: 'off', placeholder: '예: 350000',
+      value: paidOf(card.id) == null ? '' : String(paidOf(card.id)) });
+    input.setAttribute('aria-label', '내 구매 금액 (원)');
+    input.addEventListener('input', () => setPaid(card.id, input.value));
+    paidRow = el('label', { className: 'paid' }, '내 구매 금액', input, '원');
+    if (old) queueMicrotask(() => { input.focus(); const n = input.value.length - (old.value.length - old.selectionStart); input.setSelectionRange(Math.max(n, 0), Math.max(n, 0)); });
+  }
+
   box.replaceChildren(photo, el('div', {},
     el('div', { className: 'source', textContent: '스니덩 (SNKRDUNK)' }),
     el('div', { className: 'note', textContent: card.cardNumber ? `카드 번호 ${card.cardNumber}` : '' }),
@@ -472,11 +525,13 @@ function paintDetail() {
     el('div', { className: 'note' }, el('span', { className: 'badge', textContent: EDITIONS[card.edition] }),
       `${card.nameKo ? card.name : ''}${card.nameKo && data ? ' · ' : ''}${data ? `스니덩 매물 ${data.listingCount}건` : ''}`),
     el('p', { className: 'hero', textContent: price === undefined ? '…' : money(price) }),
+    diffLabel(card.id, price) || '',
     el('div', { className: 'note status' },
       el('span', { textContent: `${gradeFilter ? GRADE_NAME[gradeFilter] : '전체'} 현재 최저 판매가${status ? ' · ' + status : ''}`
         + (data && data.sourceCurrency ? ` · ${data.sourceCurrency} 가격을 환율 ${data.fxRate.toLocaleString('ko-KR')}원으로 환산` : '') }),
       refresh),
     el('div', { className: 'markets' }, market(card.url, '스니덩에서 보기 ↗'), market(kreamSearchUrl(card), '크림에서 검색 ↗'), markButton(card, true)),
+    paidRow,
     ...trendSection(card),
     el('h3', { textContent: '등급별 최저가 (스니덩)' }),
     data
